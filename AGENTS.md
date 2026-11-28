@@ -32,12 +32,6 @@ This is a **package** workspace. Expose stable typed APIs. Do not import from ap
 | `lint`      | `echo lint-pending`             |
 | `test`      | `echo tests-pending`            |
 
-## Dependencies
-
-**Workspace:**
-
-- `@warpgogol/forge`
-
 See the root `AGENTS.md` for project-wide rules, skills, and capabilities.
 <!-- forge:custom -->
 <!-- Add workspace-specific guidance below this line. Everything below is preserved on regeneration. -->
