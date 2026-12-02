@@ -53,8 +53,11 @@ export const command: CommandModule = {
     }
     for (const entry of entries) {
       if (entry === "config.ts" || entry.startsWith(".") || /\.[a-z]+$/.test(entry)) continue;
-      // directory entry — must be named in the collections config
-      if (!new RegExp(`["'\`]${entry}["'\`]`).test(configContent) && !new RegExp(`${entry}\\s*:`).test(configContent)) {
+      // directory entry — must be named in the collections config; keyed form
+      // (`docs: defineCollection`), quoted form, and ES shorthand (`{ docs }`)
+      // are all idiomatic schema-bearing wiring
+      const shorthand = new RegExp(`[{,]\\s*${entry}(?=\\s*[,}])`);
+      if (!new RegExp(`["'\`]${entry}["'\`]`).test(configContent) && !new RegExp(`${entry}\\s*:`).test(configContent) && !shorthand.test(configContent)) {
         violations.push({
           ruleId: "ASTRO-002",
           message: `collection directory "${entry}" has no schema entry in ${configPath}`,

@@ -29,10 +29,20 @@ workspace:
           output: "static",
           integrations: [sitemap(), mdx()],
         });
-    - path: tsconfig.json
+    - path: tsconfig.base.json
       content: |
         {
           "extends": "astro/tsconfigs/strictest",
+          "compilerOptions": {
+            "strict": true,
+            "module": "ESNext",
+            "moduleResolution": "Bundler"
+          }
+        }
+    - path: tsconfig.json
+      content: |
+        {
+          "extends": "./tsconfig.base.json",
           "include": [".astro/types.d.ts", "**/*"],
           "exclude": ["dist"]
         }
@@ -43,16 +53,16 @@ workspace:
 
         // ASTRO-002: every collection carries an explicit schema — undocumented
         // content is a defect, not a convenience.
-        const docs = defineCollection({
-          loader: glob({ pattern: "**/*.{md,mdx}", base: "./src/content/docs" }),
-          schema: z.object({
-            title: z.string(),
-            description: z.string(),
-            order: z.number().optional(),
+        export const collections = {
+          docs: defineCollection({
+            loader: glob({ pattern: "**/*.{md,mdx}", base: "./src/content/docs" }),
+            schema: z.object({
+              title: z.string(),
+              description: z.string(),
+              order: z.number().optional(),
+            }),
           }),
-        });
-
-        export const collections = { docs };
+        };
     - path: src/content/docs/welcome.md
       content: |
         ---
@@ -307,7 +317,8 @@ workspace:
                 run: |
                   pnpm exec forge astro.config.validate
                   pnpm exec forge astro.content-collections.validate
-                  pnpm exec forge typescript.config.validate
+                  pnpm exec forge ts.tsconfig.validate
+                  pnpm exec forge ts.strict.mode.validate
 
               - name: Astro check
                 run: pnpm check
@@ -417,5 +428,8 @@ workspace:
         content — delete or replace it when deploying elsewhere. Remember to
         set the real production origin in `astro.config.ts` `site`.
 install:
-  - pnpm add -wD @warpgogol/forge @warpgogol/forge-astro @warpgogol/forge-typescript prettier vitest typescript
-  - pnpm add astro @astrojs/sitemap @astrojs/mdx @astrojs/check prettier-plugin-astro
+  # astro convention: the toolchain is all devDependencies — the site builds to static output.
+  - pnpm add -D @warpgogol/forge @warpgogol/forge-astro @warpgogol/forge-typescript prettier vitest typescript@^6 astro @astrojs/sitemap @astrojs/mdx @astrojs/check prettier-plugin-astro  # typescript@^6: astro check rejects TS 7 (astrojs/language-tools constraint)
+plugins:
+  - "@warpgogol/forge-astro"
+  - "@warpgogol/forge-typescript"
