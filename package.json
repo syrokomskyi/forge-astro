@@ -1,10 +1,10 @@
 {
   "name": "@warpgogol/forge-astro",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "private": false,
   "type": "module",
   "license": "Apache-2.0",
-  "description": "Forge first-party plugin (scaffold \u2014 implementation lands at program WP-5).",
+  "description": "Forge first-party Astro plugin \u2014 the astro-site stack profile, content-collection and astro-config validators.",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/syrokomskyi/forge.git",
