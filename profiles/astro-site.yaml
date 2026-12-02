@@ -1,0 +1,421 @@
+schema: forge/stack-profile@1
+id: astro-site
+displayName: Astro Site
+detect:
+  anyOf:
+    - astro.config.ts
+    - astro.config.mjs
+workspace:
+  dirs:
+    - src
+    - src/pages
+    - src/content
+    - src/content/docs
+    - src/layouts
+    - src/styles
+    - public
+    - tests
+  files:
+    - path: astro.config.ts
+      content: |
+        import { defineConfig } from "astro/config";
+        import sitemap from "@astrojs/sitemap";
+        import mdx from "@astrojs/mdx";
+
+        // ASTRO-001 honesty: explicit site and output — never inherited defaults.
+        // Set `site` to the production origin; the sitemap integration requires it.
+        export default defineConfig({
+          site: "https://example.com",
+          output: "static",
+          integrations: [sitemap(), mdx()],
+        });
+    - path: tsconfig.json
+      content: |
+        {
+          "extends": "astro/tsconfigs/strictest",
+          "include": [".astro/types.d.ts", "**/*"],
+          "exclude": ["dist"]
+        }
+    - path: src/content.config.ts
+      content: |
+        import { defineCollection, z } from "astro:content";
+        import { glob } from "astro/loaders";
+
+        // ASTRO-002: every collection carries an explicit schema — undocumented
+        // content is a defect, not a convenience.
+        const docs = defineCollection({
+          loader: glob({ pattern: "**/*.{md,mdx}", base: "./src/content/docs" }),
+          schema: z.object({
+            title: z.string(),
+            description: z.string(),
+            order: z.number().optional(),
+          }),
+        });
+
+        export const collections = { docs };
+    - path: src/content/docs/welcome.md
+      content: |
+        ---
+        title: Welcome
+        description: The first documentation entry — replace with real content.
+        order: 1
+        ---
+
+        # Welcome
+
+        This is the example typed docs collection entry. Documentation pages
+        live in `src/content/docs/` and are type-checked against the schema in
+        `src/content.config.ts`.
+    - path: src/pages/index.astro
+      content: |
+        ---
+        import Base from "../layouts/Base.astro";
+        import { getCollection } from "astro:content";
+
+        const docs = await getCollection("docs");
+        ---
+
+        <Base title="Home">
+          <main>
+            <h1>__PROJECT_NAME__</h1>
+            <p>An Astro site governed by Forge.</p>
+            <nav aria-label="Documentation">
+              <ul>
+                {docs.map((entry) => (
+                  <li>
+                    <a href={`/docs/${entry.id}/`}>{entry.data.title}</a> — {entry.data.description}
+                  </li>
+                ))}
+              </ul>
+            </nav>
+          </main>
+        </Base>
+    - path: src/pages/404.astro
+      content: |
+        ---
+        import Base from "../layouts/Base.astro";
+        ---
+
+        <Base title="Page not found">
+          <main>
+            <h1>404 — page not found</h1>
+            <p>The page you are looking for does not exist.</p>
+            <p><a href="/">Back to the start page</a></p>
+          </main>
+        </Base>
+    - path: src/pages/docs/[...id].astro
+      content: |
+        ---
+        import Base from "../../layouts/Base.astro";
+        import { getCollection, render } from "astro:content";
+
+        export async function getStaticPaths() {
+          const docs = await getCollection("docs");
+          return docs.map((entry) => ({
+            params: { id: entry.id },
+            props: { entry },
+          }));
+        }
+
+        const { entry } = Astro.props;
+        const { Content } = await render(entry);
+        ---
+
+        <Base title={entry.data.title}>
+          <main>
+            <article>
+              <h1>{entry.data.title}</h1>
+              <Content />
+            </article>
+          </main>
+        </Base>
+    - path: src/layouts/Base.astro
+      content: |
+        ---
+        import "../styles/tokens.css";
+        import "../styles/base.css";
+
+        interface Props {
+          title: string;
+          description?: string;
+        }
+
+        const { title, description = "" } = Astro.props;
+        ---
+
+        <!doctype html>
+        <html lang="en">
+          <head>
+            <meta charset="utf-8" />
+            <meta name="viewport" content="width=device-width, initial-scale=1" />
+            <meta name="description" content={description} />
+            <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+            <title>{title} — __PROJECT_NAME__</title>
+          </head>
+          <body>
+            <slot />
+          </body>
+        </html>
+    - path: src/styles/tokens.css
+      content: |
+        /* Design-token seed — plain modern CSS, no framework.
+           Extend these custom properties; do not add a CSS framework. */
+        :root {
+          --color-bg: #ffffff;
+          --color-fg: #1a1a1a;
+          --color-accent: #0057b8;
+          --color-muted: #666666;
+          --space-unit: 0.5rem;
+          --font-body: system-ui, -apple-system, "Segoe UI", sans-serif;
+          --font-heading: var(--font-body);
+          --line-height: 1.6;
+          --max-measure: 68ch;
+        }
+
+        @media (prefers-color-scheme: dark) {
+          :root {
+            --color-bg: #121212;
+            --color-fg: #e8e8e8;
+            --color-accent: #6ea8fe;
+            --color-muted: #a0a0a0;
+          }
+        }
+    - path: src/styles/base.css
+      content: |
+        body {
+          margin: 0;
+          background: var(--color-bg);
+          color: var(--color-fg);
+          font-family: var(--font-body);
+          line-height: var(--line-height);
+        }
+
+        main {
+          max-width: var(--max-measure);
+          margin-inline: auto;
+          padding: calc(var(--space-unit) * 4) calc(var(--space-unit) * 2);
+        }
+
+        a {
+          color: var(--color-accent);
+        }
+
+        h1,
+        h2,
+        h3 {
+          font-family: var(--font-heading);
+          line-height: 1.2;
+        }
+    - path: public/favicon.svg
+      content: |
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><circle cx="16" cy="16" r="14" fill="#0057b8"/></svg>
+    - path: tests/example.test.ts
+      content: |
+        import { describe, expect, it } from "vitest";
+
+        // Vitest skeleton — unit-testable logic belongs in src/ modules, not .astro files.
+        // For browser-level end-to-end tests, Playwright is the opt-in addition:
+        // install @playwright/test and wire a separate playwright.config.ts — it is
+        // deliberately NOT part of this scaffold's default surface.
+        describe("scaffold sanity", () => {
+          it("the test runner is wired", () => {
+            expect(true).toBe(true);
+          });
+        });
+    - path: package.json
+      content: |
+        {
+          "name": "__PROJECT_NAME__",
+          "version": "0.1.0",
+          "private": true,
+          "type": "module",
+          "engines": {
+            "node": ">=24 <25"
+          },
+          "scripts": {
+            "dev": "astro dev",
+            "build": "astro build",
+            "preview": "astro preview",
+            "check": "astro check",
+            "format": "prettier --write .",
+            "format:check": "prettier --check .",
+            "test": "vitest run --passWithNoTests"
+          }
+        }
+    - path: .gitignore
+      content: |
+        node_modules
+        dist
+        .astro
+        .cache
+    - path: .prettierrc.mjs
+      content: |
+        export default {
+          useTabs: false,
+          tabWidth: 2,
+          printWidth: 120,
+          plugins: ["prettier-plugin-astro"],
+          overrides: [
+            {
+              files: "*.astro",
+              options: { parser: "astro" },
+            },
+          ],
+        };
+    - path: .github/workflows/ci.yml
+      content: |
+        name: CI
+
+        on:
+          pull_request:
+          push:
+            branches: [main]
+          workflow_dispatch:
+
+        concurrency:
+          group: ${{ github.workflow }}-${{ github.ref }}
+          cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+        permissions:
+          contents: read
+
+        jobs:
+          ci:
+            runs-on: ubuntu-latest
+            timeout-minutes: 15
+            name: Gates, check, build
+            env:
+              TZ: UTC
+
+            steps:
+              - name: Checkout
+                uses: actions/checkout@v5
+
+              - name: Enable Corepack
+                run: corepack enable
+
+              - name: Setup Node.js
+                uses: actions/setup-node@v5
+                with:
+                  node-version: "24"
+                  cache: "pnpm"
+
+              - name: Install dependencies
+                run: pnpm install --frozen-lockfile
+
+              - name: Forge gates
+                run: |
+                  pnpm exec forge astro.config.validate
+                  pnpm exec forge astro.content-collections.validate
+                  pnpm exec forge typescript.config.validate
+
+              - name: Astro check
+                run: pnpm check
+
+              - name: Build
+                run: pnpm build
+
+              - name: Test
+                run: pnpm test
+    - path: .github/workflows/deploy.yml
+      content: |
+        # GitHub Pages deploy workflow — REMOVABLE.
+        # This file is scaffold content, not a platform requirement: delete it
+        # freely when deploying elsewhere (Netlify, Cloudflare Pages, a server).
+        # If you keep it, enable GitHub Pages with source "GitHub Actions" in
+        # the repository settings and update `site` in astro.config.ts.
+        name: Deploy to GitHub Pages
+
+        on:
+          push:
+            branches: [main]
+          workflow_dispatch:
+
+        permissions:
+          contents: read
+          pages: write
+          id-token: write
+
+        concurrency:
+          group: pages-${{ github.ref }}
+          cancel-in-progress: false
+
+        jobs:
+          build:
+            runs-on: ubuntu-latest
+            timeout-minutes: 15
+            steps:
+              - name: Checkout
+                uses: actions/checkout@v5
+
+              - name: Enable Corepack
+                run: corepack enable
+
+              - name: Setup Node.js
+                uses: actions/setup-node@v5
+                with:
+                  node-version: "24"
+                  cache: "pnpm"
+
+              - name: Install dependencies
+                run: pnpm install --frozen-lockfile
+
+              - name: Build
+                run: pnpm build
+
+              - name: Upload Pages artifact
+                uses: actions/upload-pages-artifact@v4
+                with:
+                  path: dist
+
+          deploy:
+            needs: build
+            runs-on: ubuntu-latest
+            timeout-minutes: 5
+            environment:
+              name: github-pages
+              url: ${{ steps.deployment.outputs.page_url }}
+            steps:
+              - name: Deploy to GitHub Pages
+                id: deployment
+                uses: actions/deploy-pages@v4
+    - path: README.md
+      content: |
+        # __PROJECT_NAME__
+
+        An Astro site governed by Forge — created with
+        `forge create --profile forge-astro/astro-site`.
+
+        ## Prerequisites
+
+        - Node.js 24+
+        - pnpm 10+
+
+        ## Setup
+
+        ```sh
+        pnpm install
+        ```
+
+        ## Commands
+
+        - `pnpm dev` — local dev server
+        - `pnpm check` — astro check (types + diagnostics)
+        - `pnpm build` — production build into `dist/`
+        - `pnpm test` — vitest unit tests
+        - `pnpm exec forge astro.config.validate` — forge quality gates
+
+        ## Structure
+
+        - `src/content/docs/` — typed documentation collection (schema in `src/content.config.ts`)
+        - `src/pages/` — routes, plain semantic HTML in `.astro` files
+        - `src/styles/tokens.css` — design tokens (plain CSS custom properties — no framework)
+
+        ## Deploy
+
+        `.github/workflows/deploy.yml` deploys to GitHub Pages. It is scaffold
+        content — delete or replace it when deploying elsewhere. Remember to
+        set the real production origin in `astro.config.ts` `site`.
+install:
+  - pnpm add -wD @warpgogol/forge @warpgogol/forge-astro @warpgogol/forge-typescript prettier vitest typescript
+  - pnpm add astro @astrojs/sitemap @astrojs/mdx @astrojs/check prettier-plugin-astro

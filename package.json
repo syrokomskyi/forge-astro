@@ -29,6 +29,7 @@
   "files": [
     "dist",
     "forge.plugin.yaml",
+    "profiles",
     "skills",
     "README.md"
   ],

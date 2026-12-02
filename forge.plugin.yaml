@@ -8,6 +8,7 @@ capabilities:
   network: false
   gitMutation: false
 registers:
+  profiles: profiles/
   commands:
     - dist/commands/config-validate.js
     - dist/commands/content-collections-validate.js
