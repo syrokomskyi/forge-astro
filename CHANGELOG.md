@@ -4,6 +4,12 @@ All notable changes to `@warpgogol/forge-astro` are documented here.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.0] — 2026-12-03
+
+### Added
+
+- First extraction-pipeline release — the package now publishes through the same repo-extract + CI provenance-carried path as forge and forge-typescript (extract.config.yaml, standalone GitHub repository, npm provenance attestation). No content change over 1.0.3; this release replaces the manual provenance-less publication line.
+
 ## [1.0.3] — 2026-12-02
 
 ### Added
