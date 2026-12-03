@@ -7,8 +7,7 @@
   "description": "Forge first-party Astro plugin \u2014 the astro-site stack profile, content-collection and astro-config validators.",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/syrokomskyi/forge.git",
-    "directory": "packages/forge-astro"
+    "url": "git+https://github.com/syrokomskyi/forge-astro.git"
   },
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
