@@ -1,0 +1,45 @@
+forgePlugin: true
+# extract.config.yaml — repo-extract standalone package export for @warpgogol/forge-astro
+# Extracts packages/forge-astro from the forge-workshop monorepo into the standalone public repo.
+# Astro site stack plugin — ships the astro-site profile and astro validators (RFC-0026).
+
+projectDir: packages/forge-astro
+destName: forge-astro
+standalone: true
+
+workspacePrefixes:
+  - "@warpgogol/"
+stripScopes:
+  - "@warpgogol/"
+preservePackages:
+  - "@warpgogol/forge"
+packageManager: pnpm
+
+ci:
+  provider: github-actions
+  publish: true
+  nodeVersion: 24
+  provenance: true
+
+ignoreDirs:
+  - .turbo
+  - .agents
+  - node_modules
+  - tmp-*
+
+excludePathSegments:
+  - pnpm-lock.yaml
+
+postProcess:
+  - action: delete
+    path: AGENTS.md
+  - action: copy
+    from: packages/forge-astro/AGENTS.standalone.md
+    to: AGENTS.md
+  - action: delete
+    path: pnpm-lock.yaml
+
+git:
+  remote: git@github.com:syrokomskyi/forge-astro.git
+  autoPush: true
+  autoReconcile: true
