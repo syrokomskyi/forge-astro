@@ -1,6 +1,6 @@
 schema: forge:plugin-manifest/v1
 id: forge-astro
-version: 1.0.3
+version: 1.2.0
 forgeRange: ">=10.0.0"
 capabilities:
   filesystem: read
