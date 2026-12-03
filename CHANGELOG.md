@@ -4,6 +4,12 @@ All notable changes to `@warpgogol/forge-astro` are documented here.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.0] — 2026-12-03
+
+### Fixed
+
+- package.json `repository.url` now names the standalone repository — the 1.1.0 CI publish was correctly refused by npm sigstore provenance validation (E422: declared forge.git, attested forge-astro/forge-system.git). No content change; 1.1.0 never reached npm.
+
 ## [1.1.0] — 2026-12-03
 
 ### Added
