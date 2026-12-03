@@ -13,6 +13,14 @@ stripScopes:
   - "@warpgogol/"
 preservePackages:
   - "@warpgogol/forge"
+
+# Every "../" literal in the shipped profile yaml sits inside scaffold template
+# content strings (Astro component import statements materialized into the
+# consumer's tree) — never package file paths. PKG-HEALTH-10 cannot tell
+# fixture strings from real references, so the file carries the sanctioned
+# config-level suppression.
+pkgHealth10Suppressions:
+  - profiles/astro-site.yaml
 packageManager: pnpm
 
 ci:
