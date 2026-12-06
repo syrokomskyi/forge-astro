@@ -4,6 +4,12 @@ All notable changes to `@warpgogol/forge-astro` are documented here.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.1] — 2026-12-06
+
+### Fixed
+
+- `forge.plugin.yaml` now truthfully reports the artifact version being published; previous manifests lagged the package release line.
+
 ## [1.2.0] — 2026-12-03
 
 ### Fixed
