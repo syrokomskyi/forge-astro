@@ -433,3 +433,20 @@ install:
 plugins:
   - "@warpgogol/forge-astro"
   - "@warpgogol/forge-typescript"
+
+artifacts:
+  - id: site
+    extensions:
+      - .astro
+      - .ts
+      - .tsx
+      - .md
+      - .mdx
+    produce:
+      command: "ref(bindings.commands.produce)"
+      output: dist/
+    validate:
+      command: "ref(bindings.commands.validate)"
+devServer:
+  command: "ref(bindings.commands.preview)"
+  port: 4321
