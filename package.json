@@ -4,7 +4,7 @@
   "private": false,
   "type": "module",
   "license": "Apache-2.0",
-  "description": "Forge first-party Astro plugin \u2014 the astro-site stack profile, content-collection and astro-config validators.",
+  "description": "Forge first-party Astro plugin — the astro-site stack profile, content-collection and astro-config validators.",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/syrokomskyi/forge-astro.git"
@@ -23,7 +23,7 @@
   "devDependencies": {
     "@types/node": "^26.5.1",
     "typescript": "~5.9.3",
-    "@warpgogol/forge": "workspace:*"
+    "@warpgogol/forge": "^11.0.2"
   },
   "files": [
     "dist",
@@ -37,5 +37,6 @@
   },
   "peerDependencies": {
     "@warpgogol/forge": "^10.1.0"
-  }
+  },
+  "packageManager": "pnpm@11.20.0"
 }
