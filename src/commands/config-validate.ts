@@ -5,6 +5,10 @@ astro.config.validate (ASTRO-001) — astro.config exists with honest integratio
 wiring: no duplicate integrations, no commented-out dead config blocks, output
 mode explicit. Pure rule over SDK workspace port.
 </purpose>
+<non-goals>
+  <item>Do not broaden this module's scope beyond its exports — sibling responsibilities live in their own modules of the same package.</item>
+</non-goals>
+</MODULE_CONTRACT>
 <CHANGE_SUMMARY><item>WP-5: ASTRO-001 initial.</item></CHANGE_SUMMARY>
 */
 import type { CommandModule, PluginContext } from "@warpgogol/forge/sdk";
