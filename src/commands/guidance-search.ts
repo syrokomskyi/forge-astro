@@ -24,6 +24,9 @@ export const command: CommandModule = {
   },
   reads: ["node_modules/modern-web-guidance/**", "node_modules/.pnpm/**", ".mwgrc"],
   writes: ["docs/guidance/receipts", "docs/guidance/evidence", ".forge/tmp/mwg"],
+  /* OBS-C-23 final-round-4: writing commands must declare mutation so the
+     CLI bridge carries it into generated agent tools (destructiveHint). */
+  mutatesState: true,
   envInputs: [
     { name: "PATH", required: true },
     { name: "LANG", required: false },

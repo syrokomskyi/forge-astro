@@ -1792,3 +1792,12 @@ describe("round-20 regressions: honest gate reads and expansion classification",
     expect(res.status).toBe("fail");
   });
 });
+
+describe("command metadata honesty (OBS-C-23)", () => {
+  it("writing guidance commands declare mutatesState", async () => {
+    for (const mod of ["../commands/guidance-search.ts", "../commands/guidance-retrieve.ts", "../commands/modernize-scan.ts"]) {
+      const { command } = await import(mod);
+      expect(command.mutatesState, `${command.id} persists receipts/evidence/staging — mutatesState required`).toBe(true);
+    }
+  });
+});
