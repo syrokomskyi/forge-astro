@@ -4,6 +4,12 @@ All notable changes to `@warpgogol/forge-astro` are documented here.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.5] — 2026-12-11
+
+### Changed
+
+- Compass contract metadata was completed on the plugin command modules. Documentation-only governance hygiene; no runtime behavior change.
+
 ## [1.2.4] — 2026-12-09
 
 ### Fixed
