@@ -7,8 +7,11 @@ invokes the bin via process.execPath argv through the SDK ProcessPort — never 
 shell — with strict per-operation output parsing. The pin exits 0 on operational
 errors, so the exit code is never trusted: only strict output shape decides
 success. Overlimit output is an error, never partial success. Guide temp-file
-redirection is validated: realpath inside the system temp dir, mwg-guide-*
-pattern, regular file, no symlink, size cap, full read + sha256.
+redirection is validated (OBS-F-1): confined to the workspace-scoped temp dir
+boundary — lexical containment, mwg-guide-* basename pattern, component-wise
+symlink freedom verified by lstat, regular file, bytes read nofollow through the
+workspace port, size cap, full read + sha256. No realpath claim: the boundary is
+the workspace temp path, not the system temp dir.
 </purpose>
 <non-goals><item>No caching (v1). No install/update/uninstall subcommands ever. No volatile or origin-trial guides.</item></non-goals>
 <CHANGE_SUMMARY><item>RFC-0059: initial.</item></CHANGE_SUMMARY>
@@ -480,13 +483,18 @@ export function parseScanOutput(stdout: string): ScanReport | null {
              malformed provider output, never valid candidates. */
           if (!Number.isInteger(rec["line"]) || (rec["line"] as number) < 1) return null;
           if ("column" in rec && (typeof rec["column"] !== "number" || !Number.isInteger(rec["column"]) || (rec["column"] as number) < 0)) return null;
+          /* OBS-A-36 final-round-2: the finding message is REQUIRED as a
+             string — substituting "" would let malformed provider output
+             become a SUCCESS scan carrying contextless candidates instead of
+             INVALID_OUTPUT. */
+          if (typeof rec["message"] !== "string") return null;
           findings.push({
             ruleId: r["ruleId"] as string,
             path: rec["file"] as string,
             line: rec["line"] as number,
             column: typeof rec["column"] === "number" ? rec["column"] : null,
             excerpt: typeof rec["lineContent"] === "string" ? rec["lineContent"] : null,
-            message: typeof rec["message"] === "string" ? rec["message"] : "",
+            message: rec["message"],
             guideIds: [g["guideId"] as string],
           });
         }

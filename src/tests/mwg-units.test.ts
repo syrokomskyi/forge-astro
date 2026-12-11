@@ -661,6 +661,29 @@ describe("episode gate semantics (OBS-D-1/D-2/D-4)", () => {
     expect(res.violations.map((v) => v.ruleId)).toContain("MWG-GATE-10");
   });
 
+  it("rejects scan receipts digesting files expansion would refuse (OBS-B-55)", async () => {
+    const { validateScopeReceipts } = await import("../mwg/receipt.ts");
+    /* src/package.json is inside the declared scope and passes lexical
+       classification — but expansion would NEVER scan it (unsupported
+       extension), so a receipt digesting it is tamper-shaped evidence that
+       must be rejected before any file read. */
+    const scanInputs = { scope: ["src"], fileDigests: { "src/package.json": createHash("sha256").update("{}").digest("hex") } };
+    const scanReceipt = validReceipt({
+      operation: "legacy-scan",
+      inputs: scanInputs,
+      guideIds: [],
+      status: "SUCCESS",
+    });
+    const files = {
+      "docs/guidance/receipts/scan.json": scanReceipt,
+      "src/package.json": "{}",
+    };
+    const res = await validateScopeReceipts(harness(files, HEAD) as never, "src");
+    expect(res.status).toBe("fail");
+    expect(res.violations.map((v) => v.ruleId)).toContain("MWG-GATE-10");
+    expect(res.violations.some((v) => v.message.includes("unsupported extension"))).toBe(true);
+  });
+
   it("detects byte-level scan input changes even when decoded strings are identical (OBS-D-8)", async () => {
     const { validateScopeReceipts } = await import("../mwg/receipt.ts");
     /* recorded digest is over the ORIGINAL raw bytes; the harness serves a
@@ -867,9 +890,12 @@ describe("strict retrieve guide contract through the production validator (OBS-A
 
 describe("scan command coverage honesty (OBS-C-14) and bounded-enumeration enforcement (OBS-H-2)", () => {
   const HEAD = "3".repeat(40);
-  const scanJsonFor = (staged: string[], findings: Array<{ file: string; line: number }> = []) => JSON.stringify({
+  /* OBS-A-36: fixtures mirror the real pin output shape — every finding
+     carries a string message; tests probing malformed messages must pass
+     their own shape explicitly (see the missing/non-string message pins). */
+  const scanJsonFor = (staged: string[], findings: Array<{ file: string; line: number; message?: unknown }> = []) => JSON.stringify({
     targets: staged, totalFindings: findings.length,
-    guides: findings.length > 0 ? [{ guideId: "g1", rules: [{ ruleId: "r1", findings }] }] : [],
+    guides: findings.length > 0 ? [{ guideId: "g1", rules: [{ ruleId: "r1", findings: findings.map((f) => ({ message: "fixture-message", ...f })) }] }] : [],
     activeRuleCount: findings.length > 0 ? 1 : 0, scannedFileCount: staged.length, activeGuideCount: findings.length > 0 ? 1 : 0,
   });
   const stagedOf = (argv: string[]): string[] => {
@@ -1620,7 +1646,7 @@ describe("round-20 regressions: honest gate reads and expansion classification",
     const base = { targets: [], totalFindings: 1, activeRuleCount: 1, scannedFileCount: 0, activeGuideCount: 1 };
     const mk = (line: unknown, column?: unknown) => JSON.stringify({
       ...base,
-      guides: [{ guideId: "g", rules: [{ ruleId: "r", findings: [{ file: "src/x.ts", line, ...(column !== undefined ? { column } : {}) }] }] }],
+      guides: [{ guideId: "g", rules: [{ ruleId: "r", findings: [{ file: "src/x.ts", line, message: "m", ...(column !== undefined ? { column } : {}) }] }] }],
     });
     expect(parseScanOutput(mk(1))).not.toBeNull();
     expect(parseScanOutput(mk(0))).toBeNull();
@@ -1628,6 +1654,22 @@ describe("round-20 regressions: honest gate reads and expansion classification",
     expect(parseScanOutput(mk(1.5))).toBeNull();
     expect(parseScanOutput(mk(2, 1.5))).toBeNull();
     expect(parseScanOutput(mk(2, -1))).toBeNull();
+  });
+
+  it("missing or non-string finding messages fail the scan output parse (OBS-A-36)", async () => {
+    const { parseScanOutput } = await import("../mwg/provider.ts");
+    const base = { targets: [], totalFindings: 1, activeRuleCount: 1, scannedFileCount: 0, activeGuideCount: 1 };
+    const mkMsg = (message: unknown, present = true) => JSON.stringify({
+      ...base,
+      guides: [{ guideId: "g", rules: [{ ruleId: "r", findings: [{ file: "src/x.ts", line: 1, ...(present ? { message } : {}) }] }] }],
+    });
+    /* positive control: a string message parses */
+    expect(parseScanOutput(mkMsg("m"))).not.toBeNull();
+    /* negatives: missing key, null, numeric — malformed provider output is
+       INVALID_OUTPUT, never a SUCCESS scan with contextless candidates */
+    expect(parseScanOutput(mkMsg(undefined, false))).toBeNull();
+    expect(parseScanOutput(mkMsg(null))).toBeNull();
+    expect(parseScanOutput(mkMsg(42))).toBeNull();
   });
 
   it("streaming enumeration stops consumption at the configured cap (OBS-E-21)", async () => {

@@ -16,14 +16,14 @@ const REFUSED_SEGMENTS = new Set(["node_modules", "dist", "build", ".astro", ".g
 /* Exact directory names count too: `secrets` itself, `foo/secrets`, and any
    `.env*` file are refused — descendants included by the trailing slash. */
 const SECRET_SHAPED_PATH = /(?:^|\/)(?:\.env(?:\.|$)|secrets?(?:\/|\.|$))/i;
-const SCANNABLE_EXTENSIONS = new Set([".astro", ".html", ".css", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".vue", ".svelte"]);
+export const SCANNABLE_EXTENSIONS = new Set([".astro", ".html", ".css", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".vue", ".svelte"]);
 
 export interface ScopeDecision {
   accepted: string[];
   refused: Array<{ path: string; reason: string }>;
 }
 
-function extOf(p: string): string {
+export function extOf(p: string): string {
   const m = p.match(/\.[^./\\]+$/);
   return m ? m[0].toLowerCase() : "";
 }

@@ -14,7 +14,7 @@ import { createHash } from "node:crypto";
 import type { PluginContext } from "@warpgogol/forge/sdk";
 import { canonicalJson, MWG_POLICY, MWG_PIN_VERSION, type MwgReceipt } from "./types.ts";
 import { resolveProvider, bindProviderIntegrity } from "./provider.ts";
-import { classifyScope } from "./scan.js";
+import { classifyScope, SCANNABLE_EXTENSIONS, extOf } from "./scan.js";
 
 export const RECEIPT_DIR = "docs/guidance/receipts";
 
@@ -501,6 +501,22 @@ export async function validateScopeReceipts(ctx: PluginContext, scopeRef: string
             violations.push({
               ruleId: "MWG-GATE-10",
               message: `scan receipt ${s.path}: fileDigests path ${f} violates scan scope rules — a valid scan could never have staged it; receipt rejected before any file read`,
+              severity: "blocking",
+              file: s.path,
+            });
+            continue;
+          }
+          /* OBS-B-55 final-round-2: fileDigest entries are hashed FILES, never
+             directory candidates — after OBS-A-34 moved extension validation
+             into filesystem expansion, lexical classification alone no longer
+             refuses unsupported extensions. The gate re-validates exactly what
+             expansion would accept for a regular file: the scannable-extension
+             allowlist. A receipt digesting src/package.json is tamper-shaped
+             evidence — expansion could never have scanned it. */
+          if (!SCANNABLE_EXTENSIONS.has(extOf(f))) {
+            violations.push({
+              ruleId: "MWG-GATE-10",
+              message: `scan receipt ${s.path}: fileDigests path ${f} carries unsupported extension — expansion would refuse this file, so a valid scan never digested it; receipt rejected before any file read`,
               severity: "blocking",
               file: s.path,
             });
