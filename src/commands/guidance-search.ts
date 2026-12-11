@@ -9,7 +9,7 @@ evidence, not verdicts).
 <CHANGE_SUMMARY><item>RFC-0059: initial.</item></CHANGE_SUMMARY>
 */
 import type { CommandModule, PluginContext } from "@warpgogol/forge/sdk";
-import { resolveProvider, spawnProvider, parseSearchOutput, buildReceipt } from "../mwg/provider.ts";
+import { resolveProvider, bindProviderIntegrity, spawnProvider, parseSearchOutput, buildReceipt } from "../mwg/provider.ts";
 import { checkQueryHygiene, checkScopeRef } from "../mwg/privacy.ts";
 import { persistReceipt, persistOutputEvidence } from "../mwg/receipt.ts";
 import { MWG_POLICY } from "../mwg/types.ts";
@@ -67,6 +67,11 @@ export const command: CommandModule = {
       }));
       return { status: "fail" as const, violations: [{ ruleId: "MWG-PROVIDER-01", message: resolution.error ?? "provider unresolvable", severity: "blocking" as const }] };
     }
+    /* OBS-B-10: integrity must bind the executable bytes — unbindable
+       installs fail closed as UNAVAILABLE. */
+    if (!(await bindProviderIntegrity(ctx, resolution))) {
+      return { status: "fail" as const, violations: [{ ruleId: "MWG-PROVIDER-02", message: "provider executable bytes unreadable through the workspace port — integrity unbindable, fail-closed", severity: "blocking" as const }] };
+    }
     /* OBS-D-6: episode binding captured before AND after — a concurrent
        commit mid-operation straddles two episodes and cannot produce
        SUCCESS evidence for either. */
@@ -87,11 +92,16 @@ export const command: CommandModule = {
     }
     /* Unresolvable pre-operation HEAD is never "no race" — episode binding
        was impossible when the operation started (aligned with retrieve). */
+    /* OBS-D-6 round-7: NO_MATCH is evidence-eligible exactly like SUCCESS
+       (bounded-search evidence) — a raced NO_MATCH must downgrade identically,
+       otherwise two raced null-revision NO_MATCH receipts could still bound a
+       search they do not belong to. */
+    const evidenceEligible = status === "SUCCESS" || status === "NO_MATCH";
     const episodeRaced = revisionBefore === null || revision !== revisionBefore;
-    if (episodeRaced && status === "SUCCESS") {
+    if (episodeRaced && evidenceEligible) {
       revision = null;
     }
-    const finalStatus = episodeRaced && (status as string) === "SUCCESS" ? ("EXECUTION_ERROR" as const) : status;
+    const finalStatus = episodeRaced && evidenceEligible ? ("EXECUTION_ERROR" as const) : status;
     const receipt = buildReceipt({
       operation: "search",
       scopeRef,
@@ -112,7 +122,7 @@ export const command: CommandModule = {
       data: {
         hits: hits ?? [],
         receiptPath,
-        receiptStatus: status,
+        receiptStatus: finalStatus,
       },
     };
   },

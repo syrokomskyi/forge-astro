@@ -9,7 +9,7 @@ never the upstream machine_id, never a wall-clock in digest inputs.
 */
 export const MWG_PIN_VERSION = "1.0.4";
 
-export type MwgOperation = "search" | "retrieve" | "list" | "legacy-scan";
+export type MwgOperation = "search" | "retrieve" | "legacy-scan";
 
 export type MwgReceiptStatus =
   | "SUCCESS"
@@ -60,7 +60,7 @@ export interface MwgPolicy {
 
 export const MWG_POLICY: MwgPolicy = {
   pinVersion: MWG_PIN_VERSION,
-  timeoutMs: { search: 30_000, retrieve: 30_000, list: 30_000, "legacy-scan": 180_000 },
+  timeoutMs: { search: 30_000, retrieve: 30_000, "legacy-scan": 180_000 },
   maxStdoutBytes: 8 * 1024 * 1024,
   maxStderrBytes: 256 * 1024,
   maxGuideFileBytes: 2 * 1024 * 1024,

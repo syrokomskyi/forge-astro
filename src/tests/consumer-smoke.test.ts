@@ -36,6 +36,7 @@ describe("consumer tarball certification (OBS-E-2)", () => {
       "package/dist/commands/guidance-search.js",
       "package/dist/commands/guidance-retrieve.js",
       "package/dist/commands/guidance-receipt-validate.js",
+      "package/dist/commands/guidance-receipt-audit.js",
       "package/dist/commands/modernize-scan.js",
       "package/skills/astro-web-guidance/SKILL.md",
       "package/benchmarks/guidance-protocol.v1.yaml",

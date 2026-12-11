@@ -13,7 +13,7 @@ receipts never pass. NO_MATCH passes only with bounded-search evidence.
 import { createHash } from "node:crypto";
 import type { PluginContext } from "@warpgogol/forge/sdk";
 import { canonicalJson, MWG_POLICY, MWG_PIN_VERSION, type MwgReceipt } from "./types.ts";
-import { resolveProvider } from "./provider.ts";
+import { resolveProvider, bindProviderIntegrity } from "./provider.ts";
 
 export const RECEIPT_DIR = "docs/guidance/receipts";
 
@@ -88,7 +88,23 @@ export function validateReceiptContent(content: string, path: string): ReceiptVa
     if (!(field in parsed)) problems.push(`missing field: ${field}`);
   }
   if (!VALID_STATUSES.has(parsed["status"] as string)) problems.push(`unknown status: ${String(parsed["status"])}`);
-  if (!Array.isArray(parsed["guideIds"])) problems.push("guideIds not an array");
+  if (!Array.isArray(parsed["guideIds"])) {
+    problems.push("guideIds not an array");
+  } else if ((parsed["guideIds"] as unknown[]).some((g) => typeof g !== "string" || g.length === 0)) {
+    /* OBS-C-9: [null] or empty-string entries are not guide evidence. */
+    problems.push("guideIds entries must be non-empty strings");
+  }
+  /* OBS-C-9: errorCode semantics — success-family statuses carry null,
+     failure statuses carry their machine-readable code; a mismatch means the
+     receipt does not encode its own outcome coherently. */
+  const errorCode = parsed["errorCode"];
+  if (errorCode !== null && typeof errorCode !== "string") {
+    problems.push("errorCode neither null nor a string");
+  } else if ((parsed["status"] === "SUCCESS" || parsed["status"] === "NO_MATCH") && errorCode !== null) {
+    problems.push("success-family receipt carrying an errorCode — incoherent outcome encoding");
+  } else if (parsed["status"] !== undefined && parsed["status"] !== "SUCCESS" && parsed["status"] !== "NO_MATCH" && VALID_STATUSES.has(parsed["status"] as string) && typeof errorCode !== "string") {
+    problems.push("failure-status receipt without an errorCode — incoherent outcome encoding");
+  }
   /* OBS-A-9: outputDigest is contractually required evidence. For SUCCESS it
      must be a sha256 hex digest of the exact output bytes — null only for
      non-success statuses where no output exists. */
@@ -113,6 +129,21 @@ export function validateReceiptContent(content: string, path: string): ReceiptVa
   } else {
     const recomputed = sha256hex(canonicalJson({ operation: parsed["operation"], scopeRef: parsed["scopeRef"], inputs: parsed["inputs"] }));
     if (parsed["inputDigest"] !== recomputed) problems.push("inputDigest does not recompute from verbatim inputs — evidence mismatch");
+  }
+  /* OBS-C-9: a SUCCESS retrieve must evidence exactly the requested ids —
+     a receipt whose guideIds do not correspond to inputs.ids does not
+     document the retrieval it claims. */
+  if (parsed["operation"] === "retrieve" && parsed["status"] === "SUCCESS" && typeof parsed["inputs"] === "object" && parsed["inputs"] !== null) {
+    const inputIds = (parsed["inputs"] as Record<string, unknown>)["ids"];
+    if (!Array.isArray(inputIds) || inputIds.some((x) => typeof x !== "string")) {
+      problems.push("retrieve receipt inputs.ids missing or malformed — correspondence unverifiable");
+    } else {
+      const sortedInputs = [...(inputIds as string[])].sort();
+      const sortedGuides = Array.isArray(parsed["guideIds"]) ? [...(parsed["guideIds"] as unknown[])].sort() : [];
+      if (JSON.stringify(sortedInputs) !== JSON.stringify(sortedGuides)) {
+        problems.push("retrieve guideIds do not correspond to the requested inputs.ids");
+      }
+    }
   }
   const receipt = problems.length === 0 ? (parsed as unknown as MwgReceipt) : null;
   return { valid: problems.length === 0, path, problems, receipt };
@@ -153,6 +184,16 @@ export async function validateScopeReceipts(ctx: PluginContext, scopeRef: string
     violations.push({
       ruleId: "MWG-GATE-09",
       message: `pinned provider unresolvable (${resolution.error ?? "unknown"}) — evidence pin-identity is unverifiable, gate fails closed`,
+      severity: "blocking",
+    });
+    return { status: "fail", scopeRef, violations };
+  }
+  /* OBS-B-10: the gate verifies against the SAME executable-byte binding the
+     operations use — unbindable installs make every receipt unverifiable. */
+  if (!(await bindProviderIntegrity(ctx, resolution))) {
+    violations.push({
+      ruleId: "MWG-GATE-09",
+      message: "provider executable bytes unreadable through the workspace port — pin-identity unverifiable, gate fails closed",
       severity: "blocking",
     });
     return { status: "fail", scopeRef, violations };

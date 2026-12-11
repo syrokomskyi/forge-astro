@@ -10,7 +10,8 @@ keyed by stable hash, never automatic fixes, never a quality pass.
 <CHANGE_SUMMARY><item>RFC-0059: initial.</item></CHANGE_SUMMARY>
 */
 import type { CommandModule, PluginContext } from "@warpgogol/forge/sdk";
-import { resolveProvider, spawnProvider, parseScanOutput, buildReceipt } from "../mwg/provider.ts";
+import { resolveProvider, bindProviderIntegrity, spawnProvider, parseScanOutput, buildReceipt } from "../mwg/provider.ts";
+import { checkScopeRef } from "../mwg/privacy.ts";
 import { persistReceipt, persistOutputEvidence } from "../mwg/receipt.ts";
 import { classifyScope, expandScopeEntries, normalizeCandidates } from "../mwg/scan.ts";
 import { MWG_POLICY } from "../mwg/types.ts";
@@ -22,9 +23,12 @@ export const command: CommandModule = {
   flags: {
     scope: { kind: "string", required: true, description: "comma-separated workspace-relative authored-source paths" },
   },
-  /* reads: the pinned provider package plus caller-supplied scan scope paths
-     (dynamic, workspace-relative, enforced authored-source-only by classifyScope). */
-  reads: ["node_modules/modern-web-guidance", ".mwgrc", "<workspace>/<scope-flag>"],
+  /* reads: the pinned provider package plus the caller-supplied scan scope.
+     OBS-C-7: the metadata contract has no dynamic-glob form, so the honest
+     conservative declaration is the whole-workspace ceiling — exact scope
+     enforcement happens at runtime through classifyScope/expansion, which
+     never let the provider see anything but validated authored-source files. */
+  reads: ["node_modules/modern-web-guidance", ".mwgrc", "**/*"],
   writes: ["docs/guidance/receipts", "docs/guidance/evidence", ".forge/tmp/mwg"],
   envInputs: [
     { name: "PATH", required: true },
@@ -58,7 +62,17 @@ export const command: CommandModule = {
     if (!resolution.ok || !resolution.binPath) {
       return { status: "fail" as const, violations: [{ ruleId: "MWG-PROVIDER-01", message: resolution.error ?? "provider unresolvable", severity: "blocking" as const }] };
     }
+    if (!(await bindProviderIntegrity(ctx, resolution))) {
+      return { status: "fail" as const, violations: [{ ruleId: "MWG-PROVIDER-02", message: "provider executable bytes unreadable through the workspace port — integrity unbindable, fail-closed", severity: "blocking" as const }] };
+    }
     const scopeRef = decision.accepted.join(",");
+    /* OBS-B-12: the scan scopeRef is persisted verbatim into receipts and
+       reaches provider argv-derived artifacts — it passes the same hygiene
+       classes as every other scopeRef before any use. */
+    const scopeRefCheck = checkScopeRef(scopeRef);
+    if (!scopeRefCheck.ok) {
+      return { status: "fail" as const, violations: [{ ruleId: "MWG-PRIVACY-02", message: `scan scope refused: ${scopeRefCheck.reason}`, severity: "blocking" as const }] };
+    }
     /* OBS-D-6: episode binding captured before AND after — a concurrent
        commit mid-operation straddles two episodes and cannot produce
        SUCCESS evidence for either. */

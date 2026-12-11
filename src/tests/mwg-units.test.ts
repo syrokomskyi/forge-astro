@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, beforeAll } from "vitest";
 import { checkQueryHygiene, parseMwgrc } from "../mwg/privacy.ts";
 import { parseSearchOutput, parseScanOutput, buildReceipt, type ProviderResolution } from "../mwg/provider.ts";
 import { validateReceiptContent } from "../mwg/receipt.ts";
@@ -105,7 +105,7 @@ describe("receipt construction", () => {
     expect(mk("q1").inputDigest).not.toBe(mk("q2").inputDigest);
   });
   it("empty stdout yields null outputDigest", () => {
-    const r = buildReceipt({ operation: "list", scopeRef: "s", inputs: {}, status: "SUCCESS", exitCode: 0, durationMs: 1, stdout: "", guideIds: [], errorCode: null, resolution });
+    const r = buildReceipt({ operation: "search", scopeRef: "s", inputs: {}, status: "SUCCESS", exitCode: 0, durationMs: 1, stdout: "", guideIds: [], errorCode: null, resolution });
     expect(r.outputDigest).toBeNull();
   });
 });
@@ -239,15 +239,48 @@ describe("receipt shape guards (OBS-A-8/A-9)", () => {
   });
 });
 
+describe("query hygiene punctuation-adjacent domains (OBS-B-13)", () => {
+  it("refuses domains after opening punctuation", () => {
+    expect(checkQueryHygiene("modal dialog (example.com)").ok).toBe(false);
+    expect(checkQueryHygiene("see [example.com] widget").ok).toBe(false);
+  });
+  it("still refuses whitespace and punctuation-terminated domains (OBS-B-5)", () => {
+    expect(checkQueryHygiene("modal dialog at example.com, please").ok).toBe(false);
+  });
+  it("still accepts generic capability phrases", () => {
+    expect(checkQueryHygiene("modal dialog").ok).toBe(true);
+    expect(checkQueryHygiene("responsive image loading").ok).toBe(true);
+  });
+});
+
 describe("episode gate semantics (OBS-D-1/D-2/D-4)", () => {
   const HEAD = "1".repeat(40);
+  /* OBS-B-10: gate fixtures must carry the REAL executable-bound integrity —
+     computed exactly as the production binder computes it against the
+     installed pin. */
+  let INTEGRITY = "a".repeat(64);
+  beforeAll(async () => {
+    const { resolveProvider, bindProviderIntegrity } = await import("../mwg/provider.ts");
+    const res = resolveProvider();
+    const ctx = harness({}, HEAD);
+    if (await bindProviderIntegrity(ctx as never, res)) INTEGRITY = res.integrity ?? INTEGRITY;
+  });
   function harness(files: Record<string, string>, head: string | null) {
     return {
+      paths: { root: () => "/" },
       workspace: {
         list: async (dir: string) => Object.keys(files).filter((f) => f.startsWith(dir + "/")).map((f) => f.slice(dir.length + 1)),
         readFile: async (p: string) => {
-          if (!(p in files)) throw new Error("missing");
-          return files[p]!;
+          if (p in files) return files[p]!;
+          /* OBS-B-10: integrity binding reads the REAL installed pin bytes —
+             the harness serves them from the host filesystem (read-only test
+             access to the dependency closure, never workspace content). */
+          const { readFileSync } = await import("node:fs");
+          try {
+            return readFileSync("/" + p, "utf8");
+          } catch {
+            throw new Error("missing");
+          }
         },
         exists: async (p: string) => p in files,
         writeFile: async () => {},
@@ -265,7 +298,7 @@ describe("episode gate semantics (OBS-D-1/D-2/D-4)", () => {
       schema: "forge-astro:mwg-receipt/v1",
       operation: "retrieve",
       providerVersion: "1.0.4",
-      providerIntegrity: "a".repeat(64),
+      providerIntegrity: INTEGRITY,
       inputDigest: "",
       inputs: { ids: ["dialog"] },
       scopeRef: "src",

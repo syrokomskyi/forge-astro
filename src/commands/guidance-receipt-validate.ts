@@ -12,6 +12,7 @@ proven validation-command pattern; no fabricated hook.
 */
 import type { CommandModule, PluginContext } from "@warpgogol/forge/sdk";
 import { validateScopeReceipts } from "../mwg/receipt.ts";
+import { checkScopeRef } from "../mwg/privacy.ts";
 
 export const command: CommandModule = {
   id: "astro.guidance.receipt.validate",
@@ -24,6 +25,12 @@ export const command: CommandModule = {
   writes: [],
   async run(ctx: PluginContext, args: Record<string, unknown>) {
     const scopeRef = typeof args["scope"] === "string" && args["scope"].length > 0 ? args["scope"] : "workspace";
+    /* OBS-B-12: unchecked scope values must never reach receipt matching or
+       error-message interpolation — validate before any use. */
+    const scopeCheck = checkScopeRef(scopeRef);
+    if (!scopeCheck.ok) {
+      return { status: "fail" as const, violations: [{ ruleId: "MWG-PRIVACY-02", message: `scope refused: ${scopeCheck.reason}`, severity: "blocking" as const }] };
+    }
     const result = await validateScopeReceipts(ctx, scopeRef);
     return result.status === "pass"
       ? { status: "pass" as const, data: { scopeRef } }

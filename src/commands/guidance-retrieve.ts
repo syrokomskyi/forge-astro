@@ -8,7 +8,7 @@ the validated contract. The receipt binds exact output digests.
 <CHANGE_SUMMARY><item>RFC-0059: initial.</item></CHANGE_SUMMARY>
 */
 import type { CommandModule, PluginContext } from "@warpgogol/forge/sdk";
-import { resolveProvider, spawnProvider, buildReceipt, readGuideTempFile, validateRetrieveOutput } from "../mwg/provider.ts";
+import { resolveProvider, bindProviderIntegrity, spawnProvider, buildReceipt, readGuideTempFile, validateRetrieveOutput } from "../mwg/provider.ts";
 import { persistReceipt, persistOutputEvidence } from "../mwg/receipt.ts";
 import { checkScopeRef } from "../mwg/privacy.ts";
 import { MWG_POLICY } from "../mwg/types.ts";
@@ -49,6 +49,11 @@ export const command: CommandModule = {
     const resolution = resolveProvider();
     if (!resolution.ok || !resolution.binPath) {
       return { status: "fail" as const, violations: [{ ruleId: "MWG-PROVIDER-01", message: resolution.error ?? "provider unresolvable", severity: "blocking" as const }] };
+    }
+    /* OBS-B-10: integrity must bind the executable bytes — unbindable
+       installs fail closed as UNAVAILABLE. */
+    if (!(await bindProviderIntegrity(ctx, resolution))) {
+      return { status: "fail" as const, violations: [{ ruleId: "MWG-PROVIDER-02", message: "provider executable bytes unreadable through the workspace port — integrity unbindable, fail-closed", severity: "blocking" as const }] };
     }
     /* OBS-D-6: episode binding is captured BEFORE the operation and re-read
        after — a concurrent commit mid-operation means the work straddles two

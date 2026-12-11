@@ -29,13 +29,18 @@ describe("pinned provider resolution (offline)", () => {
 });
 
 describe("real CLI output shapes (offline, no network)", () => {
-  it("search returns the strict [{id, description}] shape", () => {
+  it("search returns the strict [{id, description}] shape with CAL-01 dialog-family ids (OBS-E-9)", () => {
     const r = resolveProvider();
     if (!r.ok || !r.binPath) return;
     const out = runBin(r.binPath, ["search", "modal dialog"], MWG_POLICY.timeoutMs.search);
     const hits = parseSearchOutput(out.stdout);
     expect(hits).not.toBeNull();
     expect(Array.isArray(hits)).toBe(true);
+    /* CAL-01 of the frozen benchmark protocol: the calibration query MUST
+       surface dialog-family guidance — an empty or dialog-less array is a
+       calibration failure, never a pass. */
+    expect(hits!.length).toBeGreaterThan(0);
+    expect(hits!.some((h) => /dialog/.test(h.id))).toBe(true);
   });
 
   it("legacy-scan --json parses against the pinned shape on a synthetic fixture", () => {

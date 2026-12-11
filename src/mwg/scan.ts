@@ -114,6 +114,36 @@ export interface ExpandedScope {
 
 export const SCAN_EXPANSION_CAP = 2000;
 
+/* Total visited-entry budget across the whole expansion (OBS-H-2): the file
+   cap counts ACCEPTED files only, so without a visited budget a broad tree of
+   excluded files or empty directories could trigger unbounded readdir/lstat
+   work before the provider timeout even starts. Hitting the budget is
+   truncation — the scan fails closed, never silently partial. */
+export const SCAN_VISITED_CAP = 20000;
+
+/** OBS-B-1: intermediate components of an explicitly passed scope entry are
+   never walked by the recursive descent, so each prefix must be lstat-verified
+   itself — `src/linkdir/file.html` with `linkdir` a symlink escapes the
+   workspace even though the final file lstat is clean. Missing components end
+   the check (existence is enforced separately); any symlink refuses. */
+export async function scopeComponentsClean(
+  entry: string,
+  io: { lstat: (p: string) => Promise<{ isSymbolicLink: boolean }> },
+): Promise<boolean> {
+  const parts = entry.split("/");
+  let cur = "";
+  for (const part of parts) {
+    cur = cur ? `${cur}/${part}` : part;
+    try {
+      const st = await io.lstat(cur);
+      if (st.isSymbolicLink) return false;
+    } catch {
+      return true; // missing component — existence is enforced by the caller
+    }
+  }
+  return true;
+}
+
 /** Expand validated scope entries to concrete files BEFORE the provider sees
    them (OBS-B-1): directory inputs are walked recursively through the
    workspace port; every descendant re-passes classifyScope exclusion rules;
@@ -130,6 +160,7 @@ export async function expandScopeEntries(
   const files: string[] = [];
   const refused: Array<{ path: string; reason: string }> = [];
   let truncated = false;
+  let visited = 0;
   const walk = async (dir: string, depth: number): Promise<void> => {
     if (files.length >= cap || depth > 12) {
       truncated = true;
@@ -143,7 +174,8 @@ export async function expandScopeEntries(
       return;
     }
     for (const item of items) {
-      if (files.length >= cap) {
+      visited += 1;
+      if (files.length >= cap || visited >= SCAN_VISITED_CAP) {
         truncated = true;
         return;
       }
@@ -181,6 +213,17 @@ export async function expandScopeEntries(
     }
   };
   for (const entry of entries) {
+    /* OBS-B-1: every intermediate component of an explicit entry must be
+       symlink-free before any descent or acceptance. */
+    if (!(await scopeComponentsClean(entry, io))) {
+      refused.push({ path: entry, reason: "symlinked path component — scan scope follows no links" });
+      continue;
+    }
+    visited += 1;
+    if (visited >= SCAN_VISITED_CAP) {
+      truncated = true;
+      break;
+    }
     let st: { isSymbolicLink: boolean; isFile: boolean; isDirectory: boolean } | null = null;
     try {
       st = await io.lstat(entry);

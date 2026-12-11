@@ -40,6 +40,7 @@ describe("packed artifact executes in a clean consumer install", () => {
     const gate = (await import(join(consumer, "node_modules", "@warpgogol", "forge-astro", "dist", "commands", "guidance-receipt-validate.js"))).default;
     const { readFileSync: rf, readdirSync: rd } = await import("node:fs");
     const harnessCtx = {
+      paths: { root: () => consumer },
       workspace: {
         readFile: async (p: string) => rf(join(consumer, p), "utf8"),
         writeFile: async () => {},
@@ -71,7 +72,16 @@ describe("packed artifact executes in a clean consumer install", () => {
     const { createHash } = await import("node:crypto");
     const { canonicalJson, MWG_POLICY } = await import("../mwg/types.ts");
     const pkgJson = JSON.parse(readFileSync(join(consumer, "node_modules", "modern-web-guidance", "package.json"), "utf8")) as Record<string, unknown>;
-    const integrity = createHash("sha256").update(canonicalJson(pkgJson)).digest("hex");
+    /* OBS-B-10: the receipt must carry the EXECUTABLE-BOUND integrity exactly
+       as the production binder derives it — pkg digest plus the digests of
+       every executable the pin spawns. */
+    const pinExecDir = join(consumer, "node_modules", "modern-web-guidance", "skills", "modern-web-guidance");
+    const executables: Record<string, string> = {};
+    for (const exe of ["modern-web.mjs", "search.mjs", "legacy-scan.mjs"]) {
+      executables[exe] = createHash("sha256").update(readFileSync(join(pinExecDir, exe), "utf8")).digest("hex");
+    }
+    const pkgDigest = createHash("sha256").update(canonicalJson(pkgJson)).digest("hex");
+    const integrity = createHash("sha256").update(canonicalJson({ pkg: pkgDigest, executables })).digest("hex");
     const receipt: Record<string, unknown> = {
       schema: "forge-astro:mwg-receipt/v1",
       operation: "retrieve",
@@ -99,6 +109,7 @@ describe("packed artifact executes in a clean consumer install", () => {
     const gate = (await import(join(consumer, "node_modules", "@warpgogol", "forge-astro", "dist", "commands", "guidance-receipt-validate.js"))).default;
     const { readFileSync: rf, readdirSync: rd } = await import("node:fs");
     const harnessCtx = {
+      paths: { root: () => consumer },
       workspace: {
         readFile: async (p: string) => rf(join(consumer, p), "utf8"),
         writeFile: async () => {},

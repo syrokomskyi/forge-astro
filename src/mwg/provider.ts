@@ -27,6 +27,8 @@ export interface ProviderResolution {
   version: string | null;
   integrity: string | null;
   error: string | null;
+  /** sha256 of canonical package.json — the base input to full integrity binding. */
+  pkgDigest?: string;
 }
 
 function sha256hex(data: string | Uint8Array): string {
@@ -61,10 +63,66 @@ export function resolveProvider(requireAnchor?: string): ProviderResolution {
     if (!(binPath === pkgRoot || binPath.startsWith(pkgRoot + "/"))) {
       return { ok: false, binPath: null, version: pkg.version, integrity: null, error: "provider bin escapes the package root — refused" };
     }
-    return { ok: true, binPath, version: pkg.version ?? null, integrity: sha256hex(canonicalJson(pkg)), error: null };
+    return { ok: true, binPath, version: pkg.version ?? null, integrity: sha256hex(canonicalJson(pkg)), error: null, pkgDigest: sha256hex(canonicalJson(pkg)) };
   } catch (err) {
     return { ok: false, binPath: null, version: null, integrity: null, error: `provider unresolvable: ${(err as Error).message}` };
   }
+}
+
+/** Executable companions the bin spawns as child processes (pin-shaped:
+   modern-web.mjs delegates search/legacy-scan to sibling modules). Integrity
+   binding covers the whole executable surface, not just the entrypoint. */
+const PIN_EXECUTABLES = ["modern-web.mjs", "search.mjs", "legacy-scan.mjs"];
+
+/** OBS-B-10: bind providerIntegrity to the resolved executable BYTES, read
+   through the SDK workspace port — never raw fs. require.resolve returns
+   realpaths, so binPath is the physical module location; when it sits inside
+   the workspace root (consumer installs: node_modules/.pnpm lives inside the
+   consumer) the bytes are port-readable. Installs whose physical store lives
+   outside the workspace cannot be integrity-bound through the port and fail
+   closed as UNAVAILABLE — never silently unbound. The digest covers every
+   executable sibling the pin spawns plus the canonical package.json, so
+   swapping any executable byte invalidates every receipt at the gate. */
+export async function bindProviderIntegrity(ctx: PluginContext, resolution: ProviderResolution): Promise<boolean> {
+  if (!resolution.ok || !resolution.binPath || !resolution.pkgDigest) return false;
+  let root = pathResolve(ctx.paths.root()).replace(/\\/g, "/");
+  if (root.length > 1) root = root.replace(/\/+$/, "");
+  const binAbs = resolution.binPath.replace(/\\/g, "/");
+  const prefix = root === "/" ? "/" : root + "/";
+  if (!(binAbs === root || binAbs.startsWith(prefix))) return false;
+  const binRel = binAbs === root ? "" : binAbs.slice(prefix.length);
+  const binDir = binRel.split("/").slice(0, -1).join("/");
+  const executables: Record<string, string> = {};
+  for (const exe of PIN_EXECUTABLES) {
+    const rel = `${binDir}/${exe}`;
+    let bytes: string;
+    try {
+      bytes = await ctx.workspace.readFile(rel);
+    } catch {
+      return false;
+    }
+    executables[exe] = sha256hex(bytes);
+  }
+  resolution.integrity = sha256hex(canonicalJson({ pkg: resolution.pkgDigest, executables }));
+  return true;
+}
+
+/** OBS-B-3: the workspace tmp chain `.forge/tmp/mwg` must be component-wise
+   symlink-free before the provider writes there or the plugin reads from
+   there — a symlinked `.forge` or `.forge/tmp` would redirect writes and
+   reads outside the workspace even when the final file is a regular file.
+   Missing components are acceptable (they are created as real directories);
+   any symlinked component refuses. */
+export async function tmpComponentsClean(ctx: PluginContext): Promise<boolean> {
+  for (const rel of [".forge", ".forge/tmp", MWG_WORKSPACE_TMP]) {
+    try {
+      const st = await ctx.workspace.lstat(rel);
+      if (st.isSymbolicLink) return false;
+    } catch {
+      /* missing — created as a real directory downstream */
+    }
+  }
+  return true;
 }
 
 /** Privacy-hardened child environment (RFC-0059 C01): PATH/locale/tmp only,
@@ -141,6 +199,12 @@ export async function spawnProvider(
     if (!state.telemetryOff) {
       return { stdout: "", stderr: ".mwgrc telemetry conflict", exitCode: null, durationMs: 0, timedOut: false, overlimit: false, refused: ".mwgrc does not disable telemetry (telemetry must be exactly false) — conflicting configuration refused" };
     }
+  }
+  /* OBS-B-3: component-wise symlink verification before the child writes
+     into the tmp chain — a symlinked ancestor redirects provider writes
+     outside the workspace. */
+  if (!(await tmpComponentsClean(ctx))) {
+    return { stdout: "", stderr: "tmp components symlinked", exitCode: null, durationMs: 0, timedOut: false, overlimit: false, refused: ".forge/tmp/mwg chain carries a symlinked component — scratch isolation unverifiable, refused fail-closed" };
   }
   /* The tmp dir must exist — the pin silently falls back to the system tmp
      when its configured temp dir is absent (OBS-A-6). writeFile creates
@@ -295,6 +359,9 @@ export async function readGuideTempFile(
     const base = normalized.slice(expectedRoot.length);
     if (!/^mwg-guide-[^/]*$/.test(base) || base.includes("/")) return null;
     const rel = `${MWG_WORKSPACE_TMP}/${base}`;
+    /* OBS-B-3 round-7: symlinked ANCESTORS (.forge, .forge/tmp, tmp/mwg)
+       redirect even a clean final-file read outside the workspace. */
+    if (!(await tmpComponentsClean(ctx))) return null;
     /* OBS-B-3: reject symlinks at the original path BEFORE reading — the
        workspace port's readFile follows links, so a planted link must never
        reach it. readlink succeeds only on a link; anything else throws. */
