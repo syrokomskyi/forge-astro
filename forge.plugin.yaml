@@ -5,6 +5,12 @@ version: 1.3.0
 # and the spawn env contract — both introduced in the same release train as
 # this plugin version. Older hosts fail closed, never degrade silently.
 forgeRange: ">=11.3.0"
+# RFC-0059: the exact-pinned offline guidance provider — an approved external
+# provider dependency, not a shared-utility package (PLUG-DEP-02 contract).
+pinnedProviders:
+  - name: modern-web-guidance
+    rfc: RFC-0059
+    pin: 1.0.4
 capabilities:
   # Receipts are committed evidence records at docs/guidance/receipts/ (RFC-0059).
   filesystem: readwrite

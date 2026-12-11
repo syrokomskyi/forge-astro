@@ -335,10 +335,27 @@ export async function spawnProvider(
   /* The tmp dir must exist — the pin silently falls back to the system tmp
      when its configured temp dir is absent (OBS-A-6). writeFile creates
      parents through the workspace port. */
-  try {
-    await ctx.workspace.writeFile(`${MWG_WORKSPACE_TMP}/.keep`, "");
-  } catch {
-    /* best effort — a missing tmp surfaces as INVALID_OUTPUT downstream */
+  /* OBS-B-36: the marker write must never follow a pre-planted symlink —
+     writeFile would truncate whatever outside file the link points at.
+     Exclusive creation refuses to write through anything pre-existing; when
+     the primitive is missing the write is skipped entirely (the marker is
+     inert — directory materialization is best-effort), and a pre-existing
+     symlinked .keep fails closed since its shape is unsafe by construction. */
+  if (typeof ctx.workspace.writeFileBytesExclusive === "function") {
+    try {
+      await ctx.workspace.writeFileBytesExclusive(`${MWG_WORKSPACE_TMP}/.keep`, new Uint8Array(0));
+    } catch {
+      /* EEXIST-shaped failure: acceptable ONLY when the existing marker is a
+         plain regular file — a symlinked or exotic pre-plant fails closed. */
+      try {
+        const stKeep = await ctx.workspace.lstat(`${MWG_WORKSPACE_TMP}/.keep`);
+        if (stKeep.isSymbolicLink || !stKeep.isFile) {
+          return { stdout: "", stderr: "tmp marker unsafe", exitCode: null, durationMs: 0, timedOut: false, overlimit: false, refused: ".forge/tmp/mwg/.keep is a symlink or non-regular file — pre-planted redirection suspected, refused fail-closed" };
+        }
+      } catch {
+        /* unverifiable marker — best effort, downstream INVALID_OUTPUT surfaces */
+      }
+    }
   }
   /* Invocation goes through the child wrapper: env isolation is enforced
      INSIDE the child before the provider bin loads — host-independent, so

@@ -291,6 +291,13 @@ export async function expandScopeEntries(
         refused.push({ path: entry, reason: `unsupported extension: ${extOf(entry) || "none"}` });
         continue;
       }
+      /* OBS-A-32: explicit files count against the SAME cap as expanded ones —
+         an over-cap explicit scope must truncate, never silently stage an
+         oversized input set. */
+      if (files.length >= cap) {
+        truncated = true;
+        break;
+      }
       files.push(entry);
     }
   }

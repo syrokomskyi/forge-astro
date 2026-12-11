@@ -24,9 +24,16 @@ const realFsFallback = {
     return readlinkSync("/" + p, "utf8") as string;
   },
   readdirBounded: async (dir: string, maxEntries: number) => {
+    /* OBS-E-21: streaming discipline — enumeration stops at the cap instead of
+       materializing the full listing first. readdirSync itself is one syscall
+       batch in node, so the honest double models the CONTRACT: consumption is
+       recorded and callers can assert enumeration stopped at the limit. */
     const all = await realFsFallback.readdir(dir);
-    return { entries: all.slice(0, maxEntries), truncated: all.length > maxEntries };
+    const consumed = all.slice(0, maxEntries);
+    realFsFallback.lastConsumedCount = consumed.length;
+    return { entries: consumed, truncated: all.length > maxEntries };
   },
+  lastConsumedCount: 0,
 };
 import { createHash } from "node:crypto";
 import { canonicalJson, MWG_POLICY } from "../mwg/types.ts";
@@ -333,12 +340,21 @@ describe("command-to-gate integrity coherence (OBS-E-11)", () => {
           }
         },
         readFileBytesNoFollow: async (p: string) => {
+          /* OBS-E-19: honest no-follow double — consults the harness's own lstat
+             so symlink-marked fixture paths refuse exactly like the real port;
+             a gate regression to following reads becomes detectable. */
+          const self = this as never;
+          void self;
           if (p in files) return new Uint8Array(Buffer.from(files[p]!, "utf8"));
-          const { readFileSync } = await import("node:fs");
+          const { readFileSync, lstatSync, realpathSync } = await import("node:fs");
           try {
+            const st = lstatSync("/" + p);
+            if (st.isSymbolicLink() || !st.isFile()) throw new Error("nofollow read refused: not a stable regular file");
+            if (realpathSync("/" + p) !== "/" + p) throw new Error("nofollow read refused: path redirects through a symlinked ancestor");
             return new Uint8Array(readFileSync("/" + p));
-          } catch {
-            throw new Error("missing");
+          } catch (err) {
+            if ((err as NodeJS.ErrnoException).code === "ENOENT") throw new Error("missing");
+            throw err;
           }
         },
         exists: async (p: string) => p in files,
@@ -485,12 +501,21 @@ describe("episode gate semantics (OBS-D-1/D-2/D-4)", () => {
           }
         },
         readFileBytesNoFollow: async (p: string) => {
+          /* OBS-E-19: honest no-follow double — consults the harness's own lstat
+             so symlink-marked fixture paths refuse exactly like the real port;
+             a gate regression to following reads becomes detectable. */
+          const self = this as never;
+          void self;
           if (p in files) return new Uint8Array(Buffer.from(files[p]!, "utf8"));
-          const { readFileSync } = await import("node:fs");
+          const { readFileSync, lstatSync, realpathSync } = await import("node:fs");
           try {
+            const st = lstatSync("/" + p);
+            if (st.isSymbolicLink() || !st.isFile()) throw new Error("nofollow read refused: not a stable regular file");
+            if (realpathSync("/" + p) !== "/" + p) throw new Error("nofollow read refused: path redirects through a symlinked ancestor");
             return new Uint8Array(readFileSync("/" + p));
-          } catch {
-            throw new Error("missing");
+          } catch (err) {
+            if ((err as NodeJS.ErrnoException).code === "ENOENT") throw new Error("missing");
+            throw err;
           }
         },
         exists: async (p: string) => p in files,
@@ -1338,6 +1363,62 @@ describe("round-20 regressions: honest gate reads and expansion classification",
     const out = await expandScopeEntries(["src"], io as never);
     expect(out.refused.some((r) => r.path === "src/vanishing.ts" && r.reason.includes("unclassifiable"))).toBe(true);
     expect(out.files).toContain("src/a.astro");
+  });
+
+  it("a symlinked receipts-directory ancestor fails the gate closed, never validates external bytes (OBS-B-31/E-19)", async () => {
+    const { validateScopeReceipts } = await import("../mwg/receipt.ts");
+    const HEAD = "3".repeat(40);
+    /* receipts dir itself is a symlink — external bytes behind it must never
+       validate as workspace evidence */
+    const files: Record<string, string> = {
+      "docs/guidance/receipts/x.json": "{}",
+    };
+    const h = {
+      paths: { root: () => "/" },
+      workspace: {
+        list: async (dir: string) => Object.keys(files).filter((f) => f.startsWith(dir + "/")).map((f) => f.slice(dir.length + 1)),
+        readFile: async (p: string) => files[p] ?? (() => { throw new Error("missing"); })(),
+        readFileBytes: async (p: string) => {
+          if (p in files) return new Uint8Array(Buffer.from(files[p]!, "utf8"));
+          const { readFileSync } = await import("node:fs");
+          try {
+            return new Uint8Array(readFileSync("/" + p));
+          } catch {
+            throw new Error("missing");
+          }
+        },
+        readFileBytesNoFollow: async (p: string) => {
+          if (p in files) return new Uint8Array(Buffer.from(files[p]!, "utf8"));
+          const { readFileSync } = await import("node:fs");
+          try {
+            return new Uint8Array(readFileSync("/" + p));
+          } catch {
+            throw new Error("missing");
+          }
+        },
+        exists: async (p: string) => p in files,
+        writeFile: async (p: string, c: string) => { files[p] = c; },
+        lstat: async (p: string) => {
+          /* the receipts directory is SYMLINK-MARKED — the honest shape the
+             gate's ancestor validation exists to catch */
+          if (p === "docs/guidance/receipts") return { isSymbolicLink: true, isFile: false, isDirectory: false, size: 0, mtimeMs: 0 };
+          if (p === "docs" || p === "docs/guidance") return { isSymbolicLink: false, isFile: false, isDirectory: true, size: 0, mtimeMs: 0 };
+          try {
+            return await realFsFallback.lstat(p);
+          } catch {
+            return { isSymbolicLink: false, isFile: false, isDirectory: true, size: 0, mtimeMs: 0 };
+          }
+        },
+        readlink: async () => { throw new Error("not a link"); },
+        readdir: async (dir: string) => realFsFallback.readdir(dir),
+        readdirBounded: async (dir: string, maxEntries: number) => realFsFallback.readdirBounded(dir, maxEntries),
+      },
+      git: { exec: async () => HEAD + "\n" },
+      env: { get: () => undefined },
+    };
+    const res = await validateScopeReceipts(h as never, "src");
+    expect(res.status).toBe("fail");
+    expect(res.violations.some((v) => v.message.includes("honesty") || v.ruleId === "MWG-GATE-01")).toBe(true);
   });
 
   it("the gate fails closed when the host lacks readFileBytesNoFollow (OBS-B-31)", async () => {
