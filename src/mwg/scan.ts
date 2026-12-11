@@ -68,7 +68,11 @@ export function classifyScope(paths: string[]): ScopeDecision {
       refused.push({ path: raw, reason: `excluded segment: ${blocked}` });
       continue;
     }
-    if (SECRET_SHAPED_PATH.test(p)) {
+    /* OBS-B-24: Windows-canonical form for the secrets test — trailing
+       dots/spaces stripped per segment, so "secrets /file.ts" never aliases
+       onto secret descendants on Windows. */
+    const canonicalPath = p.split("/").map((seg) => seg.replace(/[. ]+$/, "")).join("/");
+    if (SECRET_SHAPED_PATH.test(canonicalPath)) {
       refused.push({ path: raw, reason: "secrets-shaped path" });
       continue;
     }

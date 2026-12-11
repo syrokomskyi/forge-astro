@@ -23,7 +23,7 @@ export const command: CommandModule = {
     ids: { kind: "string", required: true, description: "comma-separated guide ids from a prior search receipt" },
     scope: { kind: "string", required: false, description: "scopeRef the receipt answers for" },
   },
-  reads: ["node_modules/modern-web-guidance", ".mwgrc", ".forge/tmp/mwg"],
+  reads: ["node_modules/modern-web-guidance/**", "node_modules/.pnpm/**", ".mwgrc", ".forge/tmp/mwg"],
   writes: ["docs/guidance/receipts", "docs/guidance/evidence", ".forge/tmp/mwg"],
   envInputs: [
     { name: "PATH", required: true },
@@ -86,12 +86,15 @@ export const command: CommandModule = {
     const gateLike = /origin[- ]trial|volatile|not enabled|requires.*(enable|opt)/i.test(spawned.stdout.slice(0, 1200)) || /origin[- ]trial|volatile/i.test(spawned.stderr.slice(0, 400));
     /* OBS-A-11: strict guide-content contract — the extracted validator is
        the single production implementation, directly tested (OBS-E-7). */
+    /* OBS-A-26: temp-file guide content is decoded through the workspace port
+       too — U+FFFD means the exact output bytes are unbindable, fail closed. */
+    const guideLossy = typeof guideContent === "string" && guideContent.includes("\ufffd");
     const validated = validateRetrieveOutput(guideContent, ids);
-    const guideShaped = validated.guideShaped;
+    const guideShaped = validated.guideShaped && !guideLossy;
     const missingIds = validated.missingIds;
     const status = spawned.refused ? "POLICY_DENIED" : spawned.timedOut
       ? "TIMEOUT"
-      : spawned.overlimit
+      : spawned.overlimit || spawned.lossyDecode
         ? "INVALID_OUTPUT"
         : gateLike
           ? "POLICY_DENIED"

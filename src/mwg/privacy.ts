@@ -55,7 +55,20 @@ const IPV6_LITERAL = new RegExp(HOST_BOUNDARY + "(?:\\[[0-9a-f:]+\\]|[0-9a-f]*(?
    schemes, so the conservative-but-useful rule refuses the schemes that
    actually matter (javascript, data, vbscript, file, ftp — none carry
    punctuation) while CSS capability syntax stays searchable. */
-const URI_SCHEME = new RegExp("(?<![A-Za-z0-9+.-])[a-z][a-z0-9]*:[^\\s]", "i");
+/* OBS-B-23 round-15: FULL RFC 3986 scheme syntax (incl. +, -, .) is refused —
+   compound schemes like web+demo: or foo-bar: never reach provider argv. The
+   single carve-out is the explicitly identified CSS capability form
+   "pseudo-class:<name>" / "pseudo-element:<name>" (OBS-B-21) — nothing else. */
+const CSS_EXPLICIT_FORM = /^pseudo-(?:class|element)::?[a-z][a-z0-9-]*$/i;
+const URI_SCHEME_TOKEN = new RegExp("(?<![A-Za-z0-9+.-])([a-z][a-z0-9+.-]*:[^\\s,;!?)\\]\"'`]+)", "gi");
+export function carriesRefusedUriScheme(text: string): boolean {
+  for (const m of text.matchAll(URI_SCHEME_TOKEN)) {
+    const token = m[1]!;
+    if (CSS_EXPLICIT_FORM.test(token)) continue;
+    return true;
+  }
+  return false;
+}
 
 /** Guidance queries are generic capability phrases (2–5 words recommended).
    Anything shaped like a path, URL, or credential is refused before spawn. */
@@ -65,7 +78,7 @@ export function checkQueryHygiene(raw: string): QueryHygieneResult {
   if (query.length > 160) return { ok: false, reason: "query exceeds 160 chars", query };
   if (SECRET_SHAPED.test(query)) return { ok: false, reason: "query carries secret-shaped content", query };
   if (PATH_LIKE.test(query) || SEPARATOR_TOKEN.test(query)) return { ok: false, reason: "query carries path-like content", query };
-  if (URL_LIKE.test(query) || BARE_DOMAIN.test(query) || EMAIL_LIKE.test(query) || URI_SCHEME.test(query) || IPV4_LITERAL.test(query) || IPV6_LITERAL.test(query)) return { ok: false, reason: "query carries URL-like content", query };
+  if (URL_LIKE.test(query) || BARE_DOMAIN.test(query) || EMAIL_LIKE.test(query) || carriesRefusedUriScheme(query) || IPV4_LITERAL.test(query) || IPV6_LITERAL.test(query)) return { ok: false, reason: "query carries URL-like content", query };
   const words = query.split(" ").length;
   if (words < 2) return { ok: false, reason: "query must be a generic 2-5 word capability phrase — single words are too broad", query };
   if (words > 5) return { ok: false, reason: "query exceeds 5 words — guidance queries must be generic 2-5 word capability phrases", query };
@@ -101,13 +114,17 @@ export function checkScopeRef(scopeRef: string): { ok: boolean; reason: string |
   const normalized = scopeRef.replace(/\\/g, "/");
   if (normalized.startsWith("/") || /^[A-Za-z]:/.test(scopeRef)) return { ok: false, reason: "absolute scope refused — receipts carry repo-relative references" };
   if (normalized.split("/").includes("..")) return { ok: false, reason: "scope traversal refused" };
-  if (/(?:^|\/)(?:\.env(?:\.|$)|secrets?(?:\/|\.|$))/i.test(normalized)) return { ok: false, reason: "secrets-shaped scope refused" };
+  /* OBS-B-24: Windows strips trailing dots/spaces from path segments —
+     "secrets /x" IS secrets/x there. Canonicalize each segment before the
+     secrets-shaped test so aliases never reach the filesystem. */
+  const canonical = normalized.split("/").map((seg) => seg.replace(/[. ]+$/, "")).join("/");
+  if (/(?:^|\/)(?:\.env(?:\.|$)|secrets?(?:\/|\.|$))/i.test(canonical)) return { ok: false, reason: "secrets-shaped scope refused" };
   if (/[\x00-\x1f]/.test(scopeRef)) return { ok: false, reason: "control characters in scope refused" };
   /* Credential-shaped, URL-shaped, and secret-shaped values are never
      persisted — the receipt commits this string verbatim into the repository
      (OBS-B-8 round-6: reuse the query-hygiene classes wholesale). */
   if (/(?:api[_-]?key|token|secret|password)\s*[:=]/i.test(scopeRef)) return { ok: false, reason: "credential-shaped scope refused" };
   if (SECRET_SHAPED.test(scopeRef)) return { ok: false, reason: "secret-shaped scope refused" };
-  if (URL_LIKE.test(scopeRef) || BARE_DOMAIN.test(scopeRef) || EMAIL_LIKE.test(scopeRef) || URI_SCHEME.test(scopeRef)) return { ok: false, reason: "URL-shaped scope refused" };
+  if (URL_LIKE.test(scopeRef) || BARE_DOMAIN.test(scopeRef) || EMAIL_LIKE.test(scopeRef) || carriesRefusedUriScheme(scopeRef)) return { ok: false, reason: "URL-shaped scope refused" };
   return { ok: true, reason: null };
 }

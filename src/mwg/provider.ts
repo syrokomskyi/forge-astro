@@ -164,6 +164,9 @@ export interface SpawnResult {
   durationMs: number;
   timedOut: boolean;
   overlimit: boolean;
+  /** Set when stdout carries U+FFFD — exact-byte output binding impossible
+     (OBS-A-26); commands treat it as INVALID_OUTPUT. */
+  lossyDecode?: boolean;
   /** Set when the invocation was refused pre-spawn (e.g. .mwgrc merge refusal). */
   refused?: string;
 }
@@ -233,6 +236,16 @@ export async function spawnProvider(
   const overlimit =
     Buffer.byteLength(result.stdout, "utf8") > MWG_POLICY.maxStdoutBytes ||
     Buffer.byteLength(result.stderr, "utf8") > MWG_POLICY.maxStderrBytes;
+  /* OBS-A-26: the ProcessPort exposes decoded strings, not raw child bytes.
+     Node's decoder emits U+FFFD exactly when input bytes were not valid
+     UTF-8 — so the ABSENCE of U+FFFD proves the bytes round-trip exactly
+     (valid UTF-8 decodes losslessly), while its presence means distinct
+     original byte sequences could collapse to this same string and any
+     output digest would fail RFC-0059's exact-output-byte binding. Fail
+     closed: lossy output is invalid output. Documented false-positive
+     surface: a guide genuinely containing U+FFFD would be refused — no such
+     content exists in the pin, and the failure is loud, never silent. */
+  const lossyDecode = result.stdout.includes("\ufffd");
   return {
     stdout: result.stdout,
     stderr: result.stderr,
@@ -240,6 +253,7 @@ export async function spawnProvider(
     durationMs,
     timedOut: durationMs >= timeoutMs,
     overlimit,
+    lossyDecode,
   };
 }
 
@@ -254,6 +268,7 @@ export interface ScanFinding {
   guideIds: string[];
 }
 export interface ScanReport {
+  targets: string[];
   findings: ScanFinding[];
   scannedFileCount: number;
   /** -1 when the pin omits the field — unknown, never fabricated zero. */
@@ -293,6 +308,9 @@ export function parseScanOutput(stdout: string): ScanReport | null {
     const parsed = JSON.parse(stdout) as Record<string, unknown>;
     if (typeof parsed !== "object" || parsed === null) return null;
     if (!Array.isArray(parsed["targets"])) return null;
+    /* OBS-A-25: target entries are paths the pin claims to have scanned —
+       anything but strings is fabricated shape. */
+    if ((parsed["targets"] as unknown[]).some((t) => typeof t !== "string")) return null;
     if (typeof parsed["totalFindings"] !== "number") return null;
     if (!Array.isArray(parsed["guides"])) return null;
     /* OBS-A-21: count fields are non-negative integers — fractional or
@@ -342,6 +360,7 @@ export function parseScanOutput(stdout: string): ScanReport | null {
        honestly constant true; the counts let reviewers judge depth. */
     return {
       findings,
+      targets: parsed["targets"] as string[],
       scannedFileCount: parsed["scannedFileCount"] as number,
       skippedFileCount: typeof parsed["skippedFileCount"] === "number" ? parsed["skippedFileCount"] : -1,
       activeRuleCount: parsed["activeRuleCount"] as number,

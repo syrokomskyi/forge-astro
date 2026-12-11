@@ -29,7 +29,7 @@ export const command: CommandModule = {
      conservative declaration is the whole-workspace ceiling — exact scope
      enforcement happens at runtime through classifyScope/expansion, which
      never let the provider see anything but validated authored-source files. */
-  reads: ["node_modules/modern-web-guidance", ".mwgrc", "**/*"],
+  reads: ["node_modules/modern-web-guidance/**", "node_modules/.pnpm/**", ".mwgrc", "**/*"],
   writes: ["docs/guidance/receipts", "docs/guidance/evidence", ".forge/tmp/mwg"],
   envInputs: [
     { name: "PATH", required: true },
@@ -98,10 +98,13 @@ export const command: CommandModule = {
        equality must never mask a byte-level content change. */
     const digestOf = (b: Uint8Array) => createHash("sha256").update(b).digest("hex");
     const fileDigestsBefore: Record<string, string> = {};
+    const fileBytes = new Map<string, Uint8Array>();
     let contentReadable = true;
     for (const f of expansion.files) {
       try {
-        fileDigestsBefore[f] = digestOf(await ctx.workspace.readFileBytes(f));
+        const bytes = await ctx.workspace.readFileBytes(f);
+        fileBytes.set(f, bytes);
+        fileDigestsBefore[f] = digestOf(bytes);
       } catch {
         contentReadable = false;
         break;
@@ -109,6 +112,35 @@ export const command: CommandModule = {
     }
     if (!contentReadable) {
       return { status: "fail" as const, violations: [{ ruleId: "MWG-SCOPE-05", message: "expanded scan files unreadable through the workspace port — content binding impossible, fail-closed", severity: "blocking" as const }] };
+    }
+    /* OBS-B-25: TOCTOU elimination — the provider never reads the original
+       paths. The byte-verified inputs are staged verbatim as workspace-owned
+       regular files under .forge/tmp/mwg/scan-stage and ONLY those copies
+       reach argv. Replacing an original with a symlink mid-operation cannot
+       redirect what the provider scans: the bytes it sees are exactly the
+       bytes the receipt digests, by construction. */
+    const STAGE_DIR = ".forge/tmp/mwg/scan-stage";
+    const extOf = (p: string) => {
+      const m = p.match(/\.[^./\\]+$/);
+      return m ? m[0] : "";
+    };
+    const stagedToOriginal = new Map<string, string>();
+    const stagedFiles: string[] = [];
+    let stagingFailed = false;
+    for (let i = 0; i < expansion.files.length; i++) {
+      const original = expansion.files[i]!;
+      const staged = `${STAGE_DIR}/${i}${extOf(original)}`;
+      try {
+        await ctx.workspace.writeFileBytes(staged, fileBytes.get(original)!);
+      } catch {
+        stagingFailed = true;
+        break;
+      }
+      stagedToOriginal.set(staged, original);
+      stagedFiles.push(staged);
+    }
+    if (stagingFailed) {
+      return { status: "fail" as const, violations: [{ ruleId: "MWG-SCOPE-07", message: "scan staging failed — byte-verified input snapshot unwritable through the workspace port, fail-closed", severity: "blocking" as const }] };
     }
     /* OBS-D-6: episode binding captured before AND after — a concurrent
        commit mid-operation straddles two episodes and cannot produce
@@ -119,9 +151,9 @@ export const command: CommandModule = {
     } catch {
       revisionBefore = null;
     }
-    const spawned = await spawnProvider(ctx, resolution.binPath, ["legacy-scan", ...expansion.files, "--json"], MWG_POLICY.timeoutMs["legacy-scan"]);
+    const spawned = await spawnProvider(ctx, resolution.binPath, ["legacy-scan", ...stagedFiles, "--json"], MWG_POLICY.timeoutMs["legacy-scan"]);
     const report = spawned.overlimit ? null : parseScanOutput(spawned.stdout);
-    const status = spawned.refused ? "POLICY_DENIED" : spawned.timedOut ? "TIMEOUT" : spawned.overlimit ? "INVALID_OUTPUT" : report === null ? "INVALID_OUTPUT" : "SUCCESS";
+    const status = spawned.refused ? "POLICY_DENIED" : spawned.timedOut ? "TIMEOUT" : spawned.overlimit || spawned.lossyDecode ? "INVALID_OUTPUT" : report === null ? "INVALID_OUTPUT" : "SUCCESS";
     /* Revision binding for candidate keys: the workspace revision is evidence
        context; fall back to content-only keys when unresolvable. */
     let revision = "unknown";
@@ -131,14 +163,28 @@ export const command: CommandModule = {
       revision = "unknown";
     }
     const candidates = report ? normalizeCandidates(report.findings, revision) : [];
-    /* OBS-C-16: every finding path must name a file the provider was actually
-       given — the pin receives exactly expansion.files in argv, so a finding
-       outside that set (absolute, traversing, or simply out-of-scope) is
-       fabrication-shaped output, never an in-scope scan result. */
-    const expandedSet = new Set(expansion.files);
-    const outOfScopeFindings = candidates.filter((c) => !expandedSet.has(c.path));
+    /* OBS-C-16 round-15: every finding path must name a STAGED file the
+       provider was actually given — anything else is fabrication-shaped.
+       Trusted findings are then mapped back to their original workspace
+       paths; the candidates the command returns never carry stage names. */
+    const stagedSet = new Set(stagedFiles);
+    const outOfScopeFindings = candidates.filter((c) => !stagedSet.has(c.path));
     const outputScopeSafe = outOfScopeFindings.length === 0;
-    const trustedCandidates = outputScopeSafe ? candidates : [];
+    const trustedCandidates = outputScopeSafe
+      ? candidates.map((c) => ({ ...c, path: stagedToOriginal.get(c.path) ?? c.path }))
+      : [];
+    /* OBS-A-25: coverage claims must reconcile with the inputs the provider
+       was given — targets entries must be strings naming staged files and
+       scannedFileCount can never exceed the input count. Inconsistent
+       coverage accounting is fabrication-shaped, never a successful scan. */
+    let coverageConsistent = true;
+    if (report) {
+      if (report.targets.some((t) => !stagedSet.has(t))) {
+        coverageConsistent = false;
+      } else if (report.scannedFileCount > stagedFiles.length) {
+        coverageConsistent = false;
+      }
+    }
     /* OBS-D-6: race assessment — the operation straddled a commit when HEAD
        moved mid-scan; unverifiable before/after states are equally unusable
        for episode binding. */
@@ -161,7 +207,7 @@ export const command: CommandModule = {
     /* OBS-C-16: out-of-scope finding paths downgrade SUCCESS-shaped output to
        INVALID_OUTPUT — coverage data is only ever reported for trustworthy
        output. */
-    const scopedStatus = !outputScopeSafe && status === "SUCCESS" ? ("INVALID_OUTPUT" as const) : status;
+    const scopedStatus = (!outputScopeSafe || !coverageConsistent) && status === "SUCCESS" ? ("INVALID_OUTPUT" as const) : status;
     const finalStatus = episodeRaced && scopedStatus === "SUCCESS" ? ("EXECUTION_ERROR" as const) : scopedStatus;
     const receipt = buildReceipt({
       operation: "legacy-scan",

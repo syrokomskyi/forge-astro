@@ -22,7 +22,7 @@ export const command: CommandModule = {
     query: { kind: "string", required: true, description: "generic 2-5 word capability phrase" },
     scope: { kind: "string", required: false, description: "scopeRef the receipt answers for" },
   },
-  reads: ["node_modules/modern-web-guidance", ".mwgrc"],
+  reads: ["node_modules/modern-web-guidance/**", "node_modules/.pnpm/**", ".mwgrc"],
   writes: ["docs/guidance/receipts", "docs/guidance/evidence", ".forge/tmp/mwg"],
   envInputs: [
     { name: "PATH", required: true },
@@ -66,7 +66,7 @@ export const command: CommandModule = {
     }
     const spawned = await spawnProvider(ctx, resolution.binPath, ["search", hygiene.query], MWG_POLICY.timeoutMs.search);
     const hits = spawned.overlimit ? null : parseSearchOutput(spawned.stdout);
-    const status = spawned.refused ? "POLICY_DENIED" : spawned.timedOut ? "TIMEOUT" : spawned.overlimit ? "INVALID_OUTPUT" : hits === null ? "INVALID_OUTPUT" : hits.length === 0 ? "NO_MATCH" : "SUCCESS";
+    const status = spawned.refused ? "POLICY_DENIED" : spawned.timedOut ? "TIMEOUT" : spawned.overlimit || spawned.lossyDecode ? "INVALID_OUTPUT" : hits === null ? "INVALID_OUTPUT" : hits.length === 0 ? "NO_MATCH" : "SUCCESS";
     let revision: string | null = null;
     try {
       revision = (await ctx.git.exec(["rev-parse", "HEAD"])).trim() || null;
