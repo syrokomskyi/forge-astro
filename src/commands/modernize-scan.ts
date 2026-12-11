@@ -30,7 +30,7 @@ export const command: CommandModule = {
      enforcement happens at runtime through classifyScope/expansion, which
      never let the provider see anything but validated authored-source files. */
   reads: ["node_modules/modern-web-guidance/**", "node_modules/.pnpm/**", ".mwgrc", "**/*"],
-  writes: ["docs/guidance/receipts", "docs/guidance/evidence", ".forge/tmp/mwg"],
+  writes: ["docs/guidance/receipts", "docs/guidance/evidence", ".forge/tmp/mwg", "forge-tmp/mwg"],
   /* OBS-C-23 final-round-4: writing commands must declare mutation so the
      CLI bridge carries it into generated agent tools (destructiveHint). */
   mutatesState: true,
@@ -144,7 +144,7 @@ export const command: CommandModule = {
     }
     /* OBS-B-25: TOCTOU elimination — the provider never reads the original
        paths. The byte-verified inputs are staged verbatim as workspace-owned
-       regular files under .forge/tmp/mwg/scan-stage and ONLY those copies
+       regular files under forge-tmp/mwg/scan-stage and ONLY those copies
        reach argv. Replacing an original with a symlink mid-operation cannot
        redirect what the provider scans: the bytes it sees are exactly the
        bytes the receipt digests, by construction. */
@@ -154,13 +154,22 @@ export const command: CommandModule = {
        so unpredictability plus ancestor validation is the control; a symlinked
        destination inside a fresh directory cannot pre-exist. */
     const stageId = `${Date.now().toString(36)}-${randomBytes(12).toString("hex")}`;
-    const STAGE_DIR = `.forge/tmp/mwg/scan-stage/${stageId}`;
+    /* T07 consumer certification (2026-12-12): the pinned provider silently
+       skips scan targets under ANY dot-prefixed path component inside a
+       project tree — staging under .forge/tmp/ made every scan report
+       scannedFileCount 0 in real consumers, which coverage honesty then
+       correctly refused as INVALID_OUTPUT. Staging therefore lives in the
+       non-hidden reserved forge-tmp/ tree: the path shape is a hard
+       invariant (no dot-prefixed segment, ever), pinned by regression test.
+       The provider's own TMPDIR stays confined under .forge/tmp/mwg — only
+       scan-target paths are filtered by the pin, not its scratch writes. */
+    const STAGE_DIR = `forge-tmp/mwg/scan-stage/${stageId}`;
     const extOf = (p: string) => {
       const m = p.match(/\.[^./\\]+$/);
       return m ? m[0] : "";
     };
     let stageChainClean = true;
-    for (const rel of [".forge", ".forge/tmp", ".forge/tmp/mwg", ".forge/tmp/mwg/scan-stage"]) {
+    for (const rel of ["forge-tmp", "forge-tmp/mwg", "forge-tmp/mwg/scan-stage"]) {
       try {
         const st = await ctx.workspace.lstat(rel);
         if (st.isSymbolicLink) {
@@ -184,7 +193,7 @@ export const command: CommandModule = {
        post-write no-follow digest verification below additionally guarantees
        redirected bytes are never SCANNED. Documented residual, narrowest
        feasible without a native primitive. */
-    const stageAncestors = [".forge", ".forge/tmp", ".forge/tmp/mwg", ".forge/tmp/mwg/scan-stage", STAGE_DIR];
+    const stageAncestors = ["forge-tmp", "forge-tmp/mwg", "forge-tmp/mwg/scan-stage", STAGE_DIR];
     const stageChainStillClean = async (): Promise<boolean> => {
       for (const rel of stageAncestors) {
         try {
@@ -205,7 +214,7 @@ export const command: CommandModule = {
        cleanup failure never masks the scan outcome. */
     const cleanupStage = async (): Promise<void> => {
       try {
-        for (const rel of [".forge", ".forge/tmp", ".forge/tmp/mwg", ".forge/tmp/mwg/scan-stage", STAGE_DIR]) {
+        for (const rel of ["forge-tmp", "forge-tmp/mwg", "forge-tmp/mwg/scan-stage", STAGE_DIR]) {
           const st = await ctx.workspace.lstat(rel);
           if (st.isSymbolicLink || !st.isDirectory) return;
         }
@@ -255,7 +264,7 @@ export const command: CommandModule = {
        write surfaces as a digest mismatch or a nofollow refusal — the scan
        fails closed and never scans outside bytes. The ancestor chain is also
        re-validated after staging, narrowing the swap window further. */
-    for (const rel of [".forge/tmp/mwg", ".forge/tmp/mwg/scan-stage", STAGE_DIR]) {
+    for (const rel of ["forge-tmp", "forge-tmp/mwg", "forge-tmp/mwg/scan-stage", STAGE_DIR]) {
       try {
         const st = await ctx.workspace.lstat(rel);
         if (st.isSymbolicLink || !st.isDirectory) {

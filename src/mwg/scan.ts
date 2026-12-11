@@ -12,7 +12,7 @@ revision) — advisory review items, never automatic fixes.
 import { createHash } from "node:crypto";
 import type { ScanFinding } from "./provider.ts";
 
-const REFUSED_SEGMENTS = new Set(["node_modules", "dist", "build", ".astro", ".git", "vendor", ".output", "coverage", ".cache", "generated", ".forge"]);
+const REFUSED_SEGMENTS = new Set(["node_modules", "dist", "build", ".astro", ".git", "vendor", ".output", "coverage", ".cache", "generated", ".forge", "forge-tmp"]);
 /* Exact directory names count too: `secrets` itself, `foo/secrets`, and any
    `.env*` file are refused — descendants included by the trailing slash. */
 const SECRET_SHAPED_PATH = /(?:^|\/)(?:\.env(?:\/|\.|$)|secrets?(?:\/|\.|$))/i;
@@ -54,9 +54,10 @@ export function classifyScope(paths: string[]): ScopeDecision {
       refused.push({ path: raw, reason: "`..` traversal — scope must stay inside the workspace" });
       continue;
     }
-    /* OBS-B-42: `.forge` scratch (scan staging, evidence tmp) is generated,
-       never authored source — scanning it would feed the provider its own
-       staged copies; the reserved set carries it. */
+    /* OBS-B-42: `.forge` scratch (provider TMPDIR, evidence tmp) and the
+       non-hidden `forge-tmp` scan-staging tree are generated, never authored
+       source — scanning either would feed the provider its own staged
+       copies; the reserved set carries both. */
     /* OBS-B-20: case-insensitive filesystems alias casing variants onto the
        same excluded directories — NODE_MODULES IS node_modules there, so the
        reserved set applies case-insensitively everywhere (harmless extra

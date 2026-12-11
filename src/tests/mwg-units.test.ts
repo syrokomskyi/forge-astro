@@ -1132,6 +1132,43 @@ describe("scan command coverage honesty (OBS-C-14) and bounded-enumeration enfor
     expect(Object.keys(failContents).filter((k) => k.includes("scan-stage"))).toHaveLength(0);
   });
 
+  it("staged provider argv paths never carry a dot-prefixed segment (T07 certification finding)", async () => {
+    const scan = (await import("../commands/modernize-scan.ts")).default;
+    /* T07 consumer certification 2026-12-12: the pinned provider silently
+       skips scan targets under any dot-prefixed path component in a project
+       tree — staging under .forge/tmp made every real scan inoperative
+       (scannedFileCount 0, correctly refused as INVALID_OUTPUT). Every
+       harness scan test stubs the spawn, so the pin's filtering was never
+       exercised — this structural invariant is the regression net: whatever
+       reaches provider argv as a scan target must be dot-segment-free. */
+    const pinContents = { "src/a.astro": "---\n---\n<html />" };
+    const pinTree = { src: "dir" as const, "src/a.astro": "file" as const };
+    const ctx = scanHarness(pinTree, pinContents, { withBounded: true });
+    let captured: string[] = [];
+    (ctx.process as { spawn: unknown }).spawn = async (_bin: string, argv: string[]) => {
+      captured = stagedOf(argv);
+      return { stdout: scanJsonFor(captured, []), stderr: "", exitCode: 0, timedOut: false };
+    };
+    const res = await scan.run(ctx as never, { scope: "src" });
+    expect(res.status).toBe("pass");
+    expect(captured.length).toBeGreaterThan(0);
+    for (const staged of captured) {
+      for (const segment of staged.split("/")) {
+        expect(segment.startsWith("."), `dot-prefixed segment "${segment}" in provider scan target "${staged}" — the pin silently skips such targets`).toBe(false);
+      }
+      /* staging must additionally stay inside the reserved non-hidden tree so
+         authored-source scope classification can never feed it back */
+      expect(staged.startsWith("forge-tmp/")).toBe(true);
+    }
+  });
+
+  it("refuses forge-tmp as a scan scope (reserved generated tree)", async () => {
+    const scan = (await import("../commands/modernize-scan.ts")).default;
+    const res = await scan.run(scanHarness(tree, contents, { withBounded: true }) as never, { scope: "forge-tmp" });
+    expect(res.status).toBe("fail");
+    expect(JSON.stringify(res.violations ?? [])).toContain("excluded segment");
+  });
+
   it("fails closed with MWG-SCOPE-06 when the host lacks readdirBounded (OBS-H-2 round-11)", async () => {
     const scan = (await import("../commands/modernize-scan.ts")).default;
     const ctx = scanHarness(tree, contents, { withBounded: false });
