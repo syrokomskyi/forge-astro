@@ -1371,6 +1371,43 @@ describe("round-28 regression: OBS-B-47/B-48/B-49/B-50 credential-shape depth", 
     expect(checkScopeRef("src/intersectionObserver").ok).toBe(true);
     expect(checkScopeRef("src/WebAssemblyMemory64Spec").ok).toBe(true);
   });
+
+  it("every strict credential label refuses a lowercase value in SCOPE refs too (OBS-E-15 round-29)", async () => {
+    const { checkScopeRef } = await import("../mwg/privacy.ts");
+    for (const label of ["secret", "password", "passwd", "passphrase", "api key", "apikey", "api_key"]) {
+      const scope = `x/${label} abcdefghijklmnop`;
+      expect(checkScopeRef(scope).ok, `strict label ${label} + lowercase value in scope must be refused`).toBe(false);
+    }
+  });
+
+  it("quoted values and multiword separators never evade strict labels (OBS-B-52)", async () => {
+    const { checkQueryHygiene, checkScopeRef } = await import("../mwg/privacy.ts");
+    for (const q of [
+      "password is 'correcthorsebatterystaple'",
+      'password is "correcthorsebatterystaple"',
+      "password set to correcthorsebatterystaple",
+      "secret to abcdefghijklmnop",
+    ]) {
+      expect(checkQueryHygiene(q).ok, `query ${q} must be refused`).toBe(false);
+    }
+    expect(checkScopeRef("x/password set to correcthorsebatterystaple").ok).toBe(false);
+    /* benign prose stays accepted */
+    expect(checkQueryHygiene("password rotation policies").ok).toBe(true);
+  });
+
+  it("slash-split credentials and glued benign prefixes never suppress detection (OBS-B-51)", async () => {
+    const { checkScopeRef, checkQueryHygiene } = await import("../mwg/privacy.ts");
+    for (const scope of [
+      "src/AbCdEfGhIjKlMnOp/qrStUvWxYz012345",
+      "intersectionObserver/AbCdEfGhIjKlMnOpQrStUvWxYz012345",
+    ]) {
+      expect(checkScopeRef(scope).ok, `scope ${scope} must be refused`).toBe(false);
+    }
+    expect(checkQueryHygiene("WebAssemblyMemory64Spec AbCdEfGhIjKlMnOpQrStUvWxYz012345").ok).toBe(false);
+    /* benign camelCase paths stay accepted */
+    expect(checkScopeRef("src/intersectionObserver").ok).toBe(true);
+    expect(checkScopeRef("src/WebAssemblyMemory64Spec").ok).toBe(true);
+  });
 });
 
 describe("round-27 regression: OBS-B-45 non-ENOENT ancestor failure", () => {

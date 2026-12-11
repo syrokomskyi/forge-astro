@@ -25,7 +25,12 @@ export interface QueryHygieneResult {
    AAAA…"). The keyword rule covers `label[:=]`; the label+value rule covers
    `label <long-token>`. Legitimate guidance queries ("how to rotate api keys")
    carry no long unbroken value token after the label and stay accepted. */
-const SECRET_LABEL_VALUE = /(?:api[\s_-]?key|secret(?:[\s_-]access[\s_-]?key)?|token|password)(?:\s+(?:is|are)\s+|\s*[:=]\s*|\s+)[A-Za-z0-9+/_=-]{16,}/i;
+/* OBS-B-52 round-29: bounded multiword separators ("set to", "to") and
+   quote-wrapped values are the same credential shape — the quote characters
+   are optional wrappers, never part of the entropy body. */
+const LABEL_VALUE_GAP = "(?:\\s+(?:is|are|set\\s+to|to)\\s+|\\s*[:=]\\s*|\\s+)";
+const LABEL_VALUE_BODY = "['\"\\`]?[A-Za-z0-9+/_=-]{16,}['\"\\`]?";
+const SECRET_LABEL_VALUE = new RegExp("(?:api[\\s_-]?key|secret(?:[\\s_-]access[\\s_-]?key)?|token|password)" + LABEL_VALUE_GAP + LABEL_VALUE_BODY, "i");
 /* OBS-B-47 round-27: STRICT credential labels (secret/password/passwd/passphrase/
    api-key) admit NO lowercase-language exemption — a 16+ lowercase run after one
    of these labels is a credential value, not prose. Only the generic technical
@@ -37,15 +42,43 @@ const SECRET_LABEL_VALUE = /(?:api[\s_-]?key|secret(?:[\s_-]access[\s_-]?key)?|t
    "password is correcthorsebatterystaple" is as credential-shaped as the bare
    juxtaposition. Separator words are strictly bounded so natural prose after
    a label ("password rotation policies") never matches. */
-const LABEL_VALUE_GAP = "(?:\\s+(?:is|are)\\s+|\\s*[:=]\\s*|\\s+)";
-const STRICT_SECRET_LABEL_VALUE = new RegExp("(?:api[\\s_-]?key|secret(?:[\\s_-]access[\\s_-]?key)?|password|passwd|passphrase)" + LABEL_VALUE_GAP + "[A-Za-z0-9+/_=-]{16,}", "i");
+
+const STRICT_SECRET_LABEL_VALUE = new RegExp("(?:api[\\s_-]?key|secret(?:[\\s_-]access[\\s_-]?key)?|password|passwd|passphrase)" + LABEL_VALUE_GAP + LABEL_VALUE_BODY, "i");
 /* OBS-B-41: high-entropy tokens need no label — a 20+ char unbroken token
    mixing uppercase, lowercase, AND digits is credential-shaped by construction:
    natural language and ordinary technical terms never produce that class
    mixture in one unbroken run. Pure-shape detection, no keyword required.
    Documented residual: single-class long strings (all-lowercase prose joined,
    all-uppercase acronyms) remain the label rules' domain. */
-const HIGH_ENTROPY_TOKEN_CANDIDATE = /(?=[A-Za-z0-9+/=_-]*[a-z])(?=[A-Za-z0-9+/=_-]*[A-Z])(?=[A-Za-z0-9+/=_-]*[0-9])[A-Za-z0-9+/=_-]{20,}/;
+/* OBS-B-51 round-29: the first-match candidate regex was superseded by the
+   sliding-window detector above — the B-41 shape rule (upper+lower+digit in
+   an unbroken 20+ run) lives on inside carriesCredentialShapedWindow. */
+/* OBS-B-51 round-29: entropy detection uses fixed 20-char WINDOWS over every
+   maximal charset run, never whole-run judgment. Whole-run gluing let a benign
+   lowercase-carrying segment ("src", "intersectionObserver") suppress a
+   credential across or beside separators; per-segment splitting let a
+   credential divided by a slash fall under the length threshold. Windows make
+   suppression structurally impossible: any 20 consecutive credential chars
+   with the full class mixture and no 4+ lowercase run are a hit regardless of
+   what surrounds them. The lowercase-run threshold is 4+ because camelCase
+   morphemes carry 4-7 char lowercase bodies ("ssembly", "emory") while the
+   shortest meaningful path words ("src") stay under it. Documented residual:
+   credentials lacking the full upper+lower+digit mixture remain the label
+   rules' domain — shape detection is never the only control (argv text is
+   inert to the offline pin). */
+function carriesCredentialShapedWindow(text: string): boolean {
+  for (const run of text.matchAll(/[A-Za-z0-9+/=_-]{20,}/g)) {
+    const str = run[0];
+    for (let i = 0; i + 20 <= str.length; i++) {
+      const w = str.slice(i, i + 20);
+      if (!/[a-z]/.test(w) || !/[A-Z]/.test(w) || !/[0-9]/.test(w)) continue;
+      if (/[a-z]{4,}/.test(w)) continue;
+      return true;
+    }
+  }
+  return false;
+}
+
 const SECRET_SHAPED = /(?:sk-[A-Za-z0-9_-]{16,}|ghp_[A-Za-z0-9]{16,}|xox[baprs]-[A-Za-z0-9-]{10,}|-----BEGIN [A-Z ]+PRIVATE KEY-----|[A-Za-z0-9_-]{32,}\.[A-Za-z0-9_-]{32,}\.[A-Za-z0-9_-]{10,}|(?:api[_-]?key|token|secret|password)\s*[:=])/i;
 const PATH_LIKE = /(?:^|[\s"'`(=])(?:\.{0,2}\/|\/|~\/|[A-Za-z]:[\\/])/;
 const SEPARATOR_TOKEN = /(?:^|\s)\S*[\\/]\S*/;
@@ -117,13 +150,8 @@ export function checkQueryHygiene(raw: string): QueryHygieneResult {
      morphemes carry lowercase bodies (runs of 3+ lowercase). Credential-shaped
      secrets alternate case rapidly and never produce such runs. Refine: the
      entropy hit requires the class mixture AND no lowercase run of 3+. */
-  /* OBS-B-49 round-28: matchAll, not match — a benign first candidate
-     (WebAssemblyMemory64Spec) must never suppress inspection of later tokens
-     in the same query. */
-  let entropyHit = false;
-  for (const m of query.matchAll(new RegExp(HIGH_ENTROPY_TOKEN_CANDIDATE.source, "g"))) {
-    if (!/[a-z]{3,}/.test(m[0])) { entropyHit = true; break; }
-  }
+  /* OBS-B-49/B-51: window-based detection — suppression-proof by construction. */
+  const entropyHit = carriesCredentialShapedWindow(query);
   if (SECRET_SHAPED.test(query) || labelValueHit || strictLabelHit || entropyHit) return { ok: false, reason: "query carries secret-shaped content", query };
   if (PATH_LIKE.test(query) || SEPARATOR_TOKEN.test(query)) return { ok: false, reason: "query carries path-like content", query };
   if (URL_LIKE.test(query) || BARE_DOMAIN.test(query) || EMAIL_LIKE.test(query) || carriesRefusedUriScheme(query) || IPV4_LITERAL.test(query) || IPV6_LITERAL.test(query)) return { ok: false, reason: "query carries URL-like content", query };
@@ -178,14 +206,10 @@ export function checkScopeRef(scopeRef: string): { ok: boolean; reason: string |
   /* OBS-B-50 round-28: high-entropy tokens are credential-shaped in path
      segments as much as in queries — same class-mixture rule, same camelCase
      exemption (3+ lowercase runs are concatenated words, not secrets). */
-  /* Segments are checked individually: "/" is inside the candidate character
-     class, so whole-scope matching would glue segments together and let the
-     lowercase of an innocent prefix ("src") exempt a credential segment. */
-  for (const segment of scopeRef.split(/[\\/]/)) {
-    for (const m of segment.matchAll(new RegExp(HIGH_ENTROPY_TOKEN_CANDIDATE.source, "g"))) {
-      if (!/[a-z]{3,}/.test(m[0])) return { ok: false, reason: "secret-shaped scope refused" };
-    }
-  }
+  /* Windows span separators: a credential split across a slash is still 20+
+     consecutive charset chars, and no neighboring benign segment can suppress
+     the window that covers it. */
+  if (carriesCredentialShapedWindow(scopeRef)) return { ok: false, reason: "secret-shaped scope refused" };
   if (SECRET_SHAPED.test(scopeRef)) return { ok: false, reason: "secret-shaped scope refused" };
   if (URL_LIKE.test(scopeRef) || BARE_DOMAIN.test(scopeRef) || EMAIL_LIKE.test(scopeRef) || carriesRefusedUriScheme(scopeRef)) return { ok: false, reason: "URL-shaped scope refused" };
   return { ok: true, reason: null };
