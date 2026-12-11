@@ -94,12 +94,14 @@ export const command: CommandModule = {
        were requested — digest every expanded file's bytes before the scan and
        re-verify after: content digests enter the receipt inputs (hence the
        inputDigest), and a mid-scan content change is an input race. */
-    const digestOf = (b: string) => createHash("sha256").update(b).digest("hex");
+    /* OBS-D-8: digest raw BYTES, never decoded strings — lossy UTF-8 decode
+       equality must never mask a byte-level content change. */
+    const digestOf = (b: Uint8Array) => createHash("sha256").update(b).digest("hex");
     const fileDigestsBefore: Record<string, string> = {};
     let contentReadable = true;
     for (const f of expansion.files) {
       try {
-        fileDigestsBefore[f] = digestOf(await ctx.workspace.readFile(f));
+        fileDigestsBefore[f] = digestOf(await ctx.workspace.readFileBytes(f));
       } catch {
         contentReadable = false;
         break;
@@ -129,6 +131,14 @@ export const command: CommandModule = {
       revision = "unknown";
     }
     const candidates = report ? normalizeCandidates(report.findings, revision) : [];
+    /* OBS-C-16: every finding path must name a file the provider was actually
+       given — the pin receives exactly expansion.files in argv, so a finding
+       outside that set (absolute, traversing, or simply out-of-scope) is
+       fabrication-shaped output, never an in-scope scan result. */
+    const expandedSet = new Set(expansion.files);
+    const outOfScopeFindings = candidates.filter((c) => !expandedSet.has(c.path));
+    const outputScopeSafe = outOfScopeFindings.length === 0;
+    const trustedCandidates = outputScopeSafe ? candidates : [];
     /* OBS-D-6: race assessment — the operation straddled a commit when HEAD
        moved mid-scan; unverifiable before/after states are equally unusable
        for episode binding. */
@@ -137,7 +147,7 @@ export const command: CommandModule = {
     let contentRaced = false;
     for (const f of expansion.files) {
       try {
-        if (digestOf(await ctx.workspace.readFile(f)) !== fileDigestsBefore[f]) {
+        if (digestOf(await ctx.workspace.readFileBytes(f)) !== fileDigestsBefore[f]) {
           contentRaced = true;
           break;
         }
@@ -148,7 +158,11 @@ export const command: CommandModule = {
     }
     const episodeRaced = revisionBefore === null || revision === "unknown" || revision !== revisionBefore || contentRaced;
     const receiptRevision = episodeRaced ? null : revision;
-    const finalStatus = episodeRaced && status === "SUCCESS" ? ("EXECUTION_ERROR" as const) : status;
+    /* OBS-C-16: out-of-scope finding paths downgrade SUCCESS-shaped output to
+       INVALID_OUTPUT — coverage data is only ever reported for trustworthy
+       output. */
+    const scopedStatus = !outputScopeSafe && status === "SUCCESS" ? ("INVALID_OUTPUT" as const) : status;
+    const finalStatus = episodeRaced && scopedStatus === "SUCCESS" ? ("EXECUTION_ERROR" as const) : scopedStatus;
     const receipt = buildReceipt({
       operation: "legacy-scan",
       scopeRef,
@@ -175,7 +189,7 @@ export const command: CommandModule = {
       status: "pass" as const,
       data: {
         receiptPath,
-        candidates,
+        candidates: trustedCandidates,
         coverage: {
           scannedFileCount: report.scannedFileCount,
           skippedFileCount: report.skippedFileCount,

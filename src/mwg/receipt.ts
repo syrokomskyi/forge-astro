@@ -17,7 +17,7 @@ import { resolveProvider, bindProviderIntegrity } from "./provider.ts";
 
 export const RECEIPT_DIR = "docs/guidance/receipts";
 
-function sha256hex(data: string): string {
+function sha256hex(data: string | Uint8Array): string {
   return createHash("sha256").update(data).digest("hex");
 }
 
@@ -297,9 +297,11 @@ export async function validateScopeReceipts(ctx: PluginContext, scopeRef: string
       if (typeof fd === "object" && fd !== null && !Array.isArray(fd)) {
         for (const [f, expected] of Object.entries(fd as Record<string, unknown>)) {
           if (typeof expected !== "string") continue;
+          /* OBS-D-8: byte-exact reverification — decoded-string digests
+             would miss byte-level changes that decode identically. */
           let current: string | null = null;
           try {
-            current = sha256hex(await ctx.workspace.readFile(f));
+            current = sha256hex(await ctx.workspace.readFileBytes(f));
           } catch {
             current = null;
           }

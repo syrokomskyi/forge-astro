@@ -43,6 +43,7 @@ describe("packed artifact executes in a clean consumer install", () => {
       paths: { root: () => consumer },
       workspace: {
         readFile: async (p: string) => rf(join(consumer, p), "utf8"),
+        readFileBytes: async (p: string) => new Uint8Array(rf(join(consumer, p))),
         writeFile: async () => {},
         exists: async (p: string) => existsSync(join(consumer, p)),
         list: async (d: string) => rd(join(consumer, d)),
@@ -112,6 +113,7 @@ describe("packed artifact executes in a clean consumer install", () => {
       paths: { root: () => consumer },
       workspace: {
         readFile: async (p: string) => rf(join(consumer, p), "utf8"),
+        readFileBytes: async (p: string) => new Uint8Array(rf(join(consumer, p))),
         writeFile: async () => {},
         exists: async (p: string) => existsSync(join(consumer, p)),
         list: async (d: string) => rd(join(consumer, d)),
@@ -218,6 +220,7 @@ describe("packed artifact executes in a clean consumer install", () => {
       paths: { root: () => consumer },
       workspace: {
         readFile: async (p: string) => readFileSync(join(consumer, p), "utf8"),
+        readFileBytes: async (p: string) => new Uint8Array(readFileSync(join(consumer, p))),
         writeFile: async (p: string, c: string) => {
           const { mkdirSync: md } = await import("node:fs");
           md(join(consumer, p, ".."), { recursive: true });

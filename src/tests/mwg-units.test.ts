@@ -28,6 +28,11 @@ describe("query hygiene (C01 privacy)", () => {
     expect(checkQueryHygiene("routing (::1) loopback").ok).toBe(false);
     /* benign lookalikes: two/three-part version numbers are not IP literals */
     expect(checkQueryHygiene("astro 4.16 migration").ok).toBe(true);
+  });
+  it("refuses URI schemes after punctuation boundaries (OBS-B-18)", () => {
+    expect(checkQueryHygiene("modal dialog (javascript:alert(1))").ok).toBe(false);
+    expect(checkQueryHygiene("modal dialog,javascript:x").ok).toBe(false);
+    expect(checkQueryHygiene("modal dialog javascript:x").ok).toBe(false);
     expect(checkQueryHygiene("api_key=abc123").ok).toBe(false);
   });
   it("rejects overlong and empty queries", () => {
@@ -285,6 +290,15 @@ describe("command-to-gate integrity coherence (OBS-E-11)", () => {
             throw new Error("missing");
           }
         },
+        readFileBytes: async (p: string) => {
+          if (p in files) return new Uint8Array(Buffer.from(files[p]!, "utf8"));
+          const { readFileSync } = await import("node:fs");
+          try {
+            return new Uint8Array(readFileSync("/" + p));
+          } catch {
+            throw new Error("missing");
+          }
+        },
         exists: async (p: string) => p in files,
         writeFile: async () => {},
       },
@@ -377,6 +391,15 @@ describe("episode gate semantics (OBS-D-1/D-2/D-4)", () => {
             throw new Error("missing");
           }
         },
+        readFileBytes: async (p: string) => {
+          if (p in files) return new Uint8Array(Buffer.from(files[p]!, "utf8"));
+          const { readFileSync } = await import("node:fs");
+          try {
+            return new Uint8Array(readFileSync("/" + p));
+          } catch {
+            throw new Error("missing");
+          }
+        },
         exists: async (p: string) => p in files,
         writeFile: async () => {},
       },
@@ -445,6 +468,41 @@ describe("episode gate semantics (OBS-D-1/D-2/D-4)", () => {
       "src/x.ts": "edited content",
     };
     const res = await validateScopeReceipts(harness(files, HEAD) as never, "src");
+    expect(res.status).toBe("fail");
+    expect(res.violations.map((v) => v.ruleId)).toContain("MWG-GATE-10");
+  });
+
+  it("detects byte-level scan input changes even when decoded strings are identical (OBS-D-8)", async () => {
+    const { validateScopeReceipts } = await import("../mwg/receipt.ts");
+    /* recorded digest is over the ORIGINAL raw bytes; the harness serves a
+       file whose decoded string matches the original decode but whose BYTES
+       differ — readFileBytes revalidation must catch it. */
+    const originalBytes = new Uint8Array([0x61, 0xef, 0xbf, 0xbd]);
+    const originalDigest = createHash("sha256").update(originalBytes).digest("hex");
+    const scanInputs = { scope: ["src"], fileDigests: { "src/x.ts": originalDigest } };
+    const scanReceipt = validReceipt({
+      operation: "legacy-scan",
+      inputs: scanInputs,
+      guideIds: [],
+      status: "SUCCESS",
+    });
+    const files = {
+      "docs/guidance/receipts/scan.json": scanReceipt,
+      "src/x.ts": "a�",
+    };
+    const h = harness(files, HEAD);
+    /* decoded string is the same "a�" but the bytes differ (invalid sequence) */
+    h.workspace.readFileBytes = async (p: string) => {
+      if (p === "src/x.ts") return new Uint8Array([0x61, 0xff]);
+      if (p in files) return new Uint8Array(Buffer.from(files[p]!, "utf8"));
+      const { readFileSync } = await import("node:fs");
+      try {
+        return new Uint8Array(readFileSync("/" + p));
+      } catch {
+        throw new Error("missing");
+      }
+    };
+    const res = await validateScopeReceipts(h as never, "src");
     expect(res.status).toBe("fail");
     expect(res.violations.map((v) => v.ruleId)).toContain("MWG-GATE-10");
   });
@@ -549,6 +607,7 @@ describe("historical receipt audit (OBS-D-5)", () => {
       workspace: {
         list: async () => ["good.json", "bad.json"],
         readFile: async (p: string) => files[p] ?? "",
+        readFileBytes: async (p: string) => new Uint8Array(Buffer.from(files[p] ?? "", "utf8")),
       },
       git: {
         exec: async (args: string[]) => {
@@ -642,6 +701,15 @@ describe("scan command coverage honesty (OBS-C-14) and bounded-enumeration enfor
             throw new Error("missing");
           }
         },
+        readFileBytes: async (p: string) => {
+          if (p in contents) return new Uint8Array(Buffer.from(contents[p]!, "utf8"));
+          const { readFileSync } = await import("node:fs");
+          try {
+            return new Uint8Array(readFileSync("/" + p));
+          } catch {
+            throw new Error("missing");
+          }
+        },
         writeFile: async () => {},
         list: async () => [],
         exists: async () => false,
@@ -675,6 +743,37 @@ describe("scan command coverage honesty (OBS-C-14) and bounded-enumeration enfor
     expect(Array.isArray(data.coverage.refusedExpansion)).toBe(true);
     expect(data.coverage.refusedExpansion.some((r) => r.path === "src/evil" && r.reason.includes("symlink"))).toBe(true);
   });
+
+  it("out-of-scope finding paths downgrade the scan to INVALID_OUTPUT, never reported as in-scope candidates (OBS-C-16)", async () => {
+    const scan = (await import("../commands/modernize-scan.ts")).default;
+    const ctx = scanHarness(tree, contents, { withBounded: true });
+    const evilScanJson = JSON.stringify({
+      targets: ["src/a.astro"], totalFindings: 1,
+      guides: [{ guideId: "g1", rules: [{ ruleId: "r1", findings: [{ file: "../../.env", line: 1 }] }] }],
+      activeRuleCount: 1, scannedFileCount: 1, activeGuideCount: 1,
+    });
+    (ctx.process as { spawn: unknown }).spawn = async () => ({ stdout: evilScanJson, stderr: "", exitCode: 0, timedOut: false });
+    const res = await scan.run(ctx as never, { scope: "src" });
+    expect(res.status).toBe("fail");
+    const data = res.data as { receiptStatus?: string } | undefined;
+    expect(data?.receiptStatus).toBe("INVALID_OUTPUT");
+  });
+
+  it("in-scope finding paths pass through as candidates", async () => {
+    const scan = (await import("../commands/modernize-scan.ts")).default;
+    const ctx = scanHarness(tree, contents, { withBounded: true });
+    const goodScanJson = JSON.stringify({
+      targets: ["src/a.astro"], totalFindings: 1,
+      guides: [{ guideId: "g1", rules: [{ ruleId: "r1", findings: [{ file: "src/a.astro", line: 1 }] }] }],
+      activeRuleCount: 1, scannedFileCount: 1, activeGuideCount: 1,
+    });
+    (ctx.process as { spawn: unknown }).spawn = async () => ({ stdout: goodScanJson, stderr: "", exitCode: 0, timedOut: false });
+    const res = await scan.run(ctx as never, { scope: "src" });
+    expect(res.status).toBe("pass");
+    const data = res.data as { candidates: Array<{ path: string }> };
+    expect(data.candidates).toHaveLength(1);
+    expect(data.candidates[0]?.path).toBe("src/a.astro");
+  });
 });
 
 describe("audit byte-identity through git objects (OBS-A-22 round-11)", () => {
@@ -696,6 +795,7 @@ describe("audit byte-identity through git objects (OBS-A-22 round-11)", () => {
       workspace: {
         list: async () => ["r.json"],
         readFile: async () => workDecoded,
+        readFileBytes: async () => new Uint8Array(workBytes),
       },
       git: {
         exec: async (args: string[]) => {

@@ -43,29 +43,12 @@ export const command: CommandModule = {
     }
     const resolution = resolveProvider();
     if (!resolution.ok || !resolution.binPath) {
-      /* OBS-A-10: even provider-resolution failure is evidence — persist a
-         redacted UNAVAILABLE receipt (no stdout, no guide ids) so the audit
-         trail records the attempt honestly. */
-      let revision: string | null = null;
-      try {
-        revision = (await ctx.git.exec(["rev-parse", "HEAD"])).trim() || null;
-      } catch {
-        revision = null;
-      }
-      await persistReceipt(ctx, buildReceipt({
-        operation: "search",
-        scopeRef,
-        inputs: { query: hygiene.query },
-        status: "UNAVAILABLE",
-        exitCode: null,
-        durationMs: 0,
-        stdout: null,
-        guideIds: [],
-        errorCode: "UNAVAILABLE",
-        revision,
-        resolution,
-      }));
-      return { status: "fail" as const, violations: [{ ruleId: "MWG-PROVIDER-01", message: resolution.error ?? "provider unresolvable", severity: "blocking" as const }] };
+      /* OBS-A-24: an unresolvable provider can never produce gate-valid
+         evidence — integrity is unbindable by construction, and buildReceipt
+         refuses unbound resolutions. The honest record of the attempt is the
+         structured failure itself; persisting a receipt-shaped artifact that
+         the gate must reject would only pollute the evidence store. */
+      return { status: "fail" as const, violations: [{ ruleId: "MWG-PROVIDER-01", message: `provider unresolvable — no evidence created: ${resolution.error ?? "unknown"}`, severity: "blocking" as const }] };
     }
     /* OBS-B-10: integrity must bind the executable bytes — unbindable
        installs fail closed as UNAVAILABLE. */

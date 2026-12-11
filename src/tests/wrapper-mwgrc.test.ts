@@ -41,6 +41,7 @@ describe(".mwgrc merge refusal prevents spawn (OBS-B-4/E-5)", () => {
         workspace: {
           exists: async (p: string) => p in files,
           readFile: async (p: string) => files[p] ?? "",
+          readFileBytes: async (p: string) => new Uint8Array(Buffer.from(files[p] ?? "", "utf8")),
           writeFile: async () => {},
         },
         process: { spawn: async () => { spawned = true; return { stdout: "", stderr: "", exitCode: 0 }; } },

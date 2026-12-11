@@ -136,8 +136,13 @@ export const command: CommandModule = {
         } catch {
           blobSha = null;
         }
+        /* OBS-A-23: hash the worktree file with the SAME path-aware clean-filter
+           semantics git applied when committing it — plain hash-object can
+           disagree with the stored blob in autocrlf/filtered checkouts even
+           for an untouched file (false positive), while --path reproduces the
+           exact conversion pipeline of the introducing commit. */
         try {
-          workSha = (await ctx.git.exec(["hash-object", "--", path])).trim() || null;
+          workSha = (await ctx.git.exec(["hash-object", `--path=${path}`, "--", path])).trim() || null;
         } catch {
           workSha = null;
         }

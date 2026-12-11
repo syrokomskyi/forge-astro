@@ -98,9 +98,12 @@ export async function bindProviderIntegrity(ctx: PluginContext, resolution: Prov
   const executables: Record<string, string> = {};
   for (const exe of PIN_EXECUTABLES) {
     const rel = `${binDir}/${exe}`;
-    let bytes: string;
+    /* OBS-B-19: hash the raw file BYTES, never the UTF-8-decoded string —
+       distinct byte sequences can decode to the same string, and the digest
+       must bind what the loader actually executes. */
+    let bytes: Uint8Array;
     try {
-      bytes = await ctx.workspace.readFile(rel);
+      bytes = await ctx.workspace.readFileBytes(rel);
     } catch {
       return false;
     }

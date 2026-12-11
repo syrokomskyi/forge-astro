@@ -40,7 +40,9 @@ const EMAIL_LIKE = /[^\s@]+@[^\s@]+\.[^\s@]+/;
 const HOST_BOUNDARY = "(?:^|[\\s(\\[{<\"'`,;:])";
 const IPV4_LITERAL = new RegExp(HOST_BOUNDARY + "(?:\\d{1,3}\\.){3}\\d{1,3}(?=[\\s,.;:!?)\\]\"'`]|$)");
 const IPV6_LITERAL = new RegExp(HOST_BOUNDARY + "(?:\\[[0-9a-f:]+\\]|[0-9a-f]*(?::[0-9a-f]*){2,})(?=[\\s,.;:!?)\\]\"'`]|$)", "i");
-const URI_SCHEME = /(?:^|\s)[a-z][a-z0-9+.-]{1,20}:[^\s]/i;
+/* OBS-B-18: schemes after punctuation ((javascript:…) are exactly as
+   URL-like as after whitespace — same boundary class as domains/IPs. */
+const URI_SCHEME = new RegExp(HOST_BOUNDARY + "[a-z][a-z0-9+.-]{1,20}:[^\\s]", "i");
 
 /** Guidance queries are generic capability phrases (2–5 words recommended).
    Anything shaped like a path, URL, or credential is refused before spawn. */
