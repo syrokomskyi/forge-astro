@@ -470,6 +470,11 @@ export function parseScanOutput(stdout: string): ScanReport | null {
           if (typeof f !== "object" || f === null) return null;
           const rec = f as Record<string, unknown>;
           if (typeof rec["file"] !== "string" || typeof rec["line"] !== "number") return null;
+          /* OBS-A-33: source locations are positive integers by the pinned
+             output contract — fractional or negative lines/columns are
+             malformed provider output, never valid candidates. */
+          if (!Number.isInteger(rec["line"]) || (rec["line"] as number) < 1) return null;
+          if ("column" in rec && (typeof rec["column"] !== "number" || !Number.isInteger(rec["column"]) || (rec["column"] as number) < 0)) return null;
           findings.push({
             ruleId: r["ruleId"] as string,
             path: rec["file"] as string,

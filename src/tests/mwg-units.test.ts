@@ -68,6 +68,10 @@ describe("query hygiene (C01 privacy)", () => {
     expect(checkQueryHygiene("AWS secret access key AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA").ok).toBe(false);
     expect(checkQueryHygiene("api key abcdef1234567890abcdef").ok).toBe(false);
     expect(checkQueryHygiene("AbCdEfGhIjKlMnOpQrStUvWxYz012345 modal dialog").ok).toBe(false);
+    /* OBS-B-43: legitimate technical identifiers with digits stay accepted —
+       camelCase word bodies carry lowercase runs, credential shapes do not */
+    expect(checkQueryHygiene("WebAssemblyMemory64Spec guide").ok).toBe(true);
+    expect(checkQueryHygiene("ContentSecurityPolicy2025 guidance").ok).toBe(true);
   });
   it("rejects path-like content", () => {
     expect(checkQueryHygiene("src/components/Modal.astro").ok).toBe(false);
@@ -1440,6 +1444,30 @@ describe("round-20 regressions: honest gate reads and expansion classification",
     expect(out.refused).toBeTruthy();
     expect(spawned).toBe(false);
     expect(readFileSync(sentinel, "utf8")).toBe("must survive");
+  });
+
+  it(".forge scratch is excluded from scan scope — staged copies never reach the provider (OBS-B-42)", async () => {
+    const { classifyScope } = await import("../mwg/scan.ts");
+    const out = classifyScope([".forge/tmp/mwg/scan-stage"]);
+    expect(out.accepted).toHaveLength(0);
+    expect(out.refused.some((r) => r.reason.includes("excluded segment"))).toBe(true);
+    /* casing/dot aliases refuse too */
+    expect(classifyScope([".FORGE/tmp"]).accepted).toHaveLength(0);
+  });
+
+  it("malformed finding locations fail the scan output parse (OBS-A-33)", async () => {
+    const { parseScanOutput } = await import("../mwg/provider.ts");
+    const base = { targets: [], totalFindings: 1, activeRuleCount: 1, scannedFileCount: 0, activeGuideCount: 1 };
+    const mk = (line: unknown, column?: unknown) => JSON.stringify({
+      ...base,
+      guides: [{ guideId: "g", rules: [{ ruleId: "r", findings: [{ file: "src/x.ts", line, ...(column !== undefined ? { column } : {}) }] }] }],
+    });
+    expect(parseScanOutput(mk(1))).not.toBeNull();
+    expect(parseScanOutput(mk(0))).toBeNull();
+    expect(parseScanOutput(mk(-3))).toBeNull();
+    expect(parseScanOutput(mk(1.5))).toBeNull();
+    expect(parseScanOutput(mk(2, 1.5))).toBeNull();
+    expect(parseScanOutput(mk(2, -1))).toBeNull();
   });
 
   it("streaming enumeration stops consumption at the configured cap (OBS-E-21)", async () => {

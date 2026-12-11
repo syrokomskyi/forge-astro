@@ -30,6 +30,22 @@ export const command: CommandModule = {
   reads: ["docs/guidance/receipts"],
   writes: [],
   async run(ctx: PluginContext, _args: Record<string, unknown>) {
+    /* OBS-B-45: ancestor validation precedes ANY enumeration — list follows
+       symlinks and eagerly materializes, so a symlinked store would expose an
+       outside directory listing before a later check could refuse. */
+    for (const ancestor of [RECEIPT_DIR.split("/")[0]!, RECEIPT_DIR.split("/").slice(0, 2).join("/"), RECEIPT_DIR]) {
+      try {
+        const st = await ctx.workspace.lstat(ancestor);
+        if (st.isSymbolicLink || !st.isDirectory) {
+          return {
+            status: "fail" as const,
+            violations: [{ ruleId: "MWG-AUDIT-04", message: `receipt store ancestor ${ancestor} is not a stable real directory — audit reads would follow redirects, fail-closed`, severity: "blocking" as const }],
+          };
+        }
+      } catch {
+        /* missing ancestors are empty evidence, not tamper — enumeration reports it */
+      }
+    }
     let entries: string[] = [];
     let listFailed = false;
     try {
@@ -59,19 +75,7 @@ export const command: CommandModule = {
         violations: [{ ruleId: "MWG-AUDIT-04", message: "workspace port lacks readFileBytesNoFollow — audit cannot bind receipt bytes to validated paths, fail-closed", severity: "blocking" as const }],
       };
     }
-    for (const ancestor of [RECEIPT_DIR.split("/")[0]!, RECEIPT_DIR.split("/").slice(0, 2).join("/"), RECEIPT_DIR]) {
-      try {
-        const st = await ctx.workspace.lstat(ancestor);
-        if (st.isSymbolicLink || !st.isDirectory) {
-          return {
-            status: "fail" as const,
-            violations: [{ ruleId: "MWG-AUDIT-04", message: `receipt store ancestor ${ancestor} is not a stable real directory — audit reads would follow redirects, fail-closed`, severity: "blocking" as const }],
-          };
-        }
-      } catch {
-        /* missing ancestors are empty evidence, not tamper — enumeration already reported */
-      }
-    }
+
     for (const entry of jsonEntries) {
       const path = `${RECEIPT_DIR}/${entry}`;
       let receiptRevision: string | null = null;
