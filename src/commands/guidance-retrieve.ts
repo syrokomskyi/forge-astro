@@ -9,7 +9,8 @@ the validated contract. The receipt binds exact output digests.
 */
 import type { CommandModule, PluginContext } from "@warpgogol/forge/sdk";
 import { resolveProvider, spawnProvider, buildReceipt, readGuideTempFile } from "../mwg/provider.ts";
-import { persistReceipt } from "../mwg/receipt.ts";
+import { persistReceipt, persistOutputEvidence } from "../mwg/receipt.ts";
+import { checkScopeRef } from "../mwg/privacy.ts";
 import { MWG_POLICY } from "../mwg/types.ts";
 
 const ID_SHAPE = /^[a-z0-9][a-z0-9._-]{0,120}$/i;
@@ -22,12 +23,16 @@ export const command: CommandModule = {
     ids: { kind: "string", required: true, description: "comma-separated guide ids from a prior search receipt" },
     scope: { kind: "string", required: false, description: "scopeRef the receipt answers for" },
   },
-  reads: ["node_modules/modern-web-guidance"],
+  reads: ["node_modules/modern-web-guidance", ".mwgrc", ".forge/tmp/mwg"],
   writes: ["docs/guidance/receipts", ".forge/tmp/mwg"],
   async run(ctx: PluginContext, args: Record<string, unknown>) {
     const idsRaw = args["ids"];
     const ids = Array.isArray(idsRaw) ? idsRaw.filter((x): x is string => typeof x === "string") : typeof idsRaw === "string" ? idsRaw.split(",").map((s) => s.trim()).filter(Boolean) : [];
     const scopeRef = typeof args["scope"] === "string" && args["scope"].length > 0 ? args["scope"] : "workspace";
+    const scopeCheck = checkScopeRef(scopeRef);
+    if (!scopeCheck.ok) {
+      return { status: "fail" as const, violations: [{ ruleId: "MWG-PRIVACY-02", message: `scope refused: ${scopeCheck.reason}`, severity: "blocking" as const }] };
+    }
     if (ids.length === 0) {
       return { status: "fail" as const, violations: [{ ruleId: "MWG-ARGS-01", message: "no guide ids passed — use --ids <id,…> from a prior search receipt", severity: "blocking" as const }] };
     }
@@ -38,6 +43,15 @@ export const command: CommandModule = {
     const resolution = resolveProvider();
     if (!resolution.ok || !resolution.binPath) {
       return { status: "fail" as const, violations: [{ ruleId: "MWG-PROVIDER-01", message: resolution.error ?? "provider unresolvable", severity: "blocking" as const }] };
+    }
+    /* OBS-D-6: episode binding is captured BEFORE the operation and re-read
+       after — a concurrent commit mid-operation means the work straddles two
+       episodes and the receipt can never be episode-current for either. */
+    let revisionBefore: string | null = null;
+    try {
+      revisionBefore = (await ctx.git.exec(["rev-parse", "HEAD"])).trim() || null;
+    } catch {
+      revisionBefore = null;
     }
     const spawned = await spawnProvider(ctx, resolution.binPath, ["retrieve", ...ids], MWG_POLICY.timeoutMs.retrieve);
     /* The pin prints either the guide text or a temp-file redirection notice
@@ -59,14 +73,20 @@ export const command: CommandModule = {
        id must be evidenced in the retrieved content — a batch with a gated or
        missing guide is never recorded as full SUCCESS. */
     const gateLike = /origin[- ]trial|volatile|not enabled|requires.*(enable|opt)/i.test(spawned.stdout.slice(0, 1200)) || /origin[- ]trial|volatile/i.test(spawned.stderr.slice(0, 400));
-    const missingIds = guideContent !== null ? ids.filter((id) => !guideContent.includes(id)) : ids;
+    /* OBS-A-11: strict guide-content contract. Real pin output carries per-guide
+       markers `--- Guide for <id> ---` followed by markdown sections — THAT
+       marker is the authoritative per-id evidence, never substring inclusion.
+       A mocked echo of the bare id produces no marker and cannot pass. */
+    const GUIDE_MARKER = (id: string): RegExp => new RegExp(`^--- Guide for ${id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} ---\s*$`, "m");
+    const guideShaped = guideContent !== null && guideContent.length >= 400 && /\n##? [A-Z]/.test(guideContent);
+    const missingIds = guideContent !== null && guideShaped ? ids.filter((id) => !GUIDE_MARKER(id).test(guideContent)) : ids;
     const status = spawned.refused ? "POLICY_DENIED" : spawned.timedOut
       ? "TIMEOUT"
       : spawned.overlimit
         ? "INVALID_OUTPUT"
         : gateLike
           ? "POLICY_DENIED"
-          : guideContent === null || errorLike || missingIds.length > 0
+          : guideContent === null || !guideShaped || errorLike || missingIds.length > 0
             ? "INVALID_OUTPUT"
             : "SUCCESS";
     let revision: string | null = null;
@@ -75,26 +95,33 @@ export const command: CommandModule = {
     } catch {
       revision = null;
     }
+    const episodeRaced = revisionBefore !== null && revision !== revisionBefore;
+    if (episodeRaced && status === "SUCCESS") {
+      /* HEAD moved during the operation — evidence belongs to neither episode. */
+      revision = null;
+    }
+    const finalStatus = episodeRaced && status === "SUCCESS" ? ("EXECUTION_ERROR" as const) : status;
     const receipt = buildReceipt({
       operation: "retrieve",
       scopeRef,
       inputs: { ids: [...ids].sort() },
-      status,
+      status: finalStatus,
       exitCode: spawned.exitCode,
       durationMs: spawned.durationMs,
       stdout: outputDigestSource,
-      guideIds: status === "SUCCESS" ? [...ids].sort() : [],
-      errorCode: status === "SUCCESS" ? null : status,
+      guideIds: finalStatus === "SUCCESS" ? [...ids].sort() : [],
+      errorCode: finalStatus === "SUCCESS" ? null : finalStatus,
       revision,
       resolution,
     });
+    if (outputDigestSource.length > 0) await persistOutputEvidence(ctx, outputDigestSource);
     const receiptPath = await persistReceipt(ctx, receipt);
     return {
-      status: status === "SUCCESS" ? ("pass" as const) : ("fail" as const),
+      status: finalStatus === "SUCCESS" ? ("pass" as const) : ("fail" as const),
       data: {
         guideIds: receipt.guideIds,
         receiptPath,
-        receiptStatus: status,
+        receiptStatus: finalStatus,
         missingIds,
         guidePreview: guideContent !== null ? guideContent.slice(0, 2000) : null,
       },

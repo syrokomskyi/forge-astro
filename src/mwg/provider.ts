@@ -51,6 +51,15 @@ export function resolveProvider(requireAnchor?: string): ProviderResolution {
     const binRel = typeof binField === "string" ? binField : binField?.["modern-web-guidance"];
     if (!binRel) return { ok: false, binPath: null, version: pkg.version, integrity: null, error: "provider package declares no modern-web-guidance bin" };
     const binPath = pathResolve(dirname(pkgJsonPath), binRel);
+    /* OBS-B-10: the bin must lexically resolve INSIDE the resolved package
+       root — a traversal-shaped bin field never escapes into an arbitrary
+       script the node allowlist would happily spawn. The package.json content
+       is itself integrity-digested, so a tampered bin field already fails the
+       gate; this check is the defense-in-depth containment layer. */
+    const pkgRoot = dirname(pkgJsonPath);
+    if (!(binPath === pkgRoot || binPath.startsWith(pkgRoot + "/"))) {
+      return { ok: false, binPath: null, version: pkg.version, integrity: null, error: "provider bin escapes the package root — refused" };
+    }
     return { ok: true, binPath, version: pkg.version ?? null, integrity: sha256hex(canonicalJson(pkg)), error: null };
   } catch (err) {
     return { ok: false, binPath: null, version: null, integrity: null, error: `provider unresolvable: ${(err as Error).message}` };
@@ -290,6 +299,17 @@ export async function readGuideTempFile(
       return null;
     } catch {
       /* not a symlink — the only acceptable shape */
+    }
+    /* OBS-B-3: size cap enforced BEFORE the read via stat — an oversized file
+       is never fully allocated. Residual TOCTOU between probe and read is
+       documented honestly: the child writing its own temp dir could swap the
+       file mid-read; the worst case remains a workspace-confined read into a
+       digest/preview, and the content cap is re-verified post-read. */
+    try {
+      const st = await ctx.workspace.stat(rel);
+      if (st.isDirectory || st.size > MWG_POLICY.maxGuideFileBytes) return null;
+    } catch {
+      return null;
     }
     const content = await ctx.workspace.readFile(rel);
     if (Buffer.byteLength(content, "utf8") > MWG_POLICY.maxGuideFileBytes) return null;

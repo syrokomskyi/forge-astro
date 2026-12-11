@@ -272,7 +272,7 @@ describe("episode gate semantics (OBS-D-1/D-2/D-4)", () => {
       status: "SUCCESS",
       durationMs: 5,
       guideIds: ["dialog"],
-      outputDigest: "d".repeat(64),
+      outputDigest: createHash("sha256").update("exact output").digest("hex"),
       revision: HEAD,
       exitCode: 0,
       ...over,

@@ -43,6 +43,12 @@ export function classifyScope(paths: string[]): ScopeDecision {
       refused.push({ path: raw, reason: "absolute path — scope must be workspace-relative" });
       continue;
     }
+    /* OBS-B-1: a blanket root scope can never be authored-source-only — its
+       descendants include dependency/generated/secrets trees by construction. */
+    if (p === "." || p === "") {
+      refused.push({ path: raw, reason: "blanket root scope — descendants cannot be enforced authored-source-only; pass explicit directories or files" });
+      continue;
+    }
     const segments = p.split("/");
     if (segments.includes("..")) {
       refused.push({ path: raw, reason: "`..` traversal — scope must stay inside the workspace" });

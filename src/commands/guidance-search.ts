@@ -10,8 +10,8 @@ evidence, not verdicts).
 */
 import type { CommandModule, PluginContext } from "@warpgogol/forge/sdk";
 import { resolveProvider, spawnProvider, parseSearchOutput, buildReceipt } from "../mwg/provider.ts";
-import { checkQueryHygiene } from "../mwg/privacy.ts";
-import { persistReceipt } from "../mwg/receipt.ts";
+import { checkQueryHygiene, checkScopeRef } from "../mwg/privacy.ts";
+import { persistReceipt, persistOutputEvidence } from "../mwg/receipt.ts";
 import { MWG_POLICY } from "../mwg/types.ts";
 
 export const command: CommandModule = {
@@ -22,11 +22,15 @@ export const command: CommandModule = {
     query: { kind: "string", required: true, description: "generic 2-5 word capability phrase" },
     scope: { kind: "string", required: false, description: "scopeRef the receipt answers for" },
   },
-  reads: ["node_modules/modern-web-guidance"],
+  reads: ["node_modules/modern-web-guidance", ".mwgrc"],
   writes: ["docs/guidance/receipts", ".forge/tmp/mwg"],
   async run(ctx: PluginContext, args: Record<string, unknown>) {
     const rawQuery = typeof args["query"] === "string" ? args["query"] : "";
     const scopeRef = typeof args["scope"] === "string" && args["scope"].length > 0 ? args["scope"] : "workspace";
+    const scopeCheck = checkScopeRef(scopeRef);
+    if (!scopeCheck.ok) {
+      return { status: "fail" as const, violations: [{ ruleId: "MWG-PRIVACY-02", message: `scope refused: ${scopeCheck.reason}`, severity: "blocking" as const }] };
+    }
     const hygiene = checkQueryHygiene(rawQuery);
     if (!hygiene.ok) {
       return { status: "fail" as const, violations: [{ ruleId: "MWG-PRIVACY-01", message: `query refused: ${hygiene.reason}`, severity: "blocking" as const }] };
@@ -79,6 +83,7 @@ export const command: CommandModule = {
       revision,
       resolution,
     });
+    if (spawned.stdout.length > 0) await persistOutputEvidence(ctx, spawned.stdout);
     const receiptPath = await persistReceipt(ctx, receipt);
     return {
       status: status === "INVALID_OUTPUT" || status === "TIMEOUT" || status === "POLICY_DENIED" ? ("fail" as const) : ("pass" as const),

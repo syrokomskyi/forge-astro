@@ -26,6 +26,21 @@ export function receiptFileName(receipt: MwgReceipt): string {
   return sha256hex(canonicalJson(receipt)).slice(0, 16) + ".json";
 }
 
+export const EVIDENCE_DIR = "docs/guidance/evidence";
+
+/** Persist exact operation output bytes content-addressed (OBS-A-13): the
+   filename IS the sha256 digest the receipt carries as outputDigest, so the
+   gate can recompute and compare — verifiable exact-output evidence under
+   DNA-5, never a creation-time claim. Immutable and deduplicating. */
+export async function persistOutputEvidence(ctx: PluginContext, output: string): Promise<string> {
+  const digest = sha256hex(output);
+  const rel = `${EVIDENCE_DIR}/${digest}.out`;
+  if (!(await ctx.workspace.exists(rel))) {
+    await ctx.workspace.writeFile(rel, output);
+  }
+  return rel;
+}
+
 /** Persist a receipt immutably. Same content → same file (idempotent);
    different content → a new file, never an overwrite. */
 export async function persistReceipt(ctx: PluginContext, receipt: MwgReceipt): Promise<string> {
@@ -115,13 +130,46 @@ export interface ScopeValidationResult {
    Anything else fails closed. */
 export async function validateScopeReceipts(ctx: PluginContext, scopeRef: string): Promise<ScopeValidationResult> {
   const violations: ScopeValidationResult["violations"] = [];
+  /* OBS-A-14/D-1: revision resolution comes FIRST — an unverifiable workspace
+     fails closed regardless of what evidence exists (MWG-GATE-07). */
+  let currentRevision: string | null = null;
+  try {
+    currentRevision = (await ctx.git.exec(["rev-parse", "HEAD"])).trim() || null;
+  } catch {
+    currentRevision = null;
+  }
+  if (!currentRevision) {
+    violations.push({
+      ruleId: "MWG-GATE-07",
+      message: "workspace revision unresolvable — the gate cannot verify episode binding and fails closed; guidance workflows require a git workspace",
+      severity: "blocking",
+    });
+    return { status: "fail", scopeRef, violations };
+  }
+  /* OBS-A-12: an unresolvable provider means pin-identity can never be
+     verified — evidence is unverifiable by construction. */
+  const resolution = resolveProvider();
+  if (!resolution.ok || !resolution.integrity) {
+    violations.push({
+      ruleId: "MWG-GATE-09",
+      message: `pinned provider unresolvable (${resolution.error ?? "unknown"}) — evidence pin-identity is unverifiable, gate fails closed`,
+      severity: "blocking",
+    });
+    return { status: "fail", scopeRef, violations };
+  }
   let entries: string[] = [];
   try {
     entries = await ctx.workspace.list(RECEIPT_DIR);
   } catch {
     entries = [];
   }
-  const scoped: Array<{ path: string; receipt: MwgReceipt }> = [];
+  /* OBS-D-4: revision classification precedes validation. A parseable receipt
+     whose revision is not HEAD is superseded history — excluded from the live
+     gate entirely, NEVER a blocker. Only current-episode evidence is fully
+     validated; malformed JSON anywhere in the store is a tamper signal and
+     still blocks. */
+  const scopedCurrent: Array<{ path: string; receipt: MwgReceipt }> = [];
+  let anyScoped = false;
   for (const entry of entries.filter((e) => e.endsWith(".json"))) {
     const path = `${RECEIPT_DIR}/${entry}`;
     let content = "";
@@ -131,78 +179,86 @@ export async function validateScopeReceipts(ctx: PluginContext, scopeRef: string
       violations.push({ ruleId: "MWG-GATE-01", message: `unreadable receipt: ${path}`, severity: "blocking", file: path });
       continue;
     }
-    const check = validateReceiptContent(content, path);
-    if (!check.valid) {
-      violations.push({ ruleId: "MWG-GATE-02", message: `invalid receipt ${path}: ${check.problems.join("; ")}`, severity: "blocking", file: path });
+    let raw: Record<string, unknown> | null = null;
+    try {
+      const parsed = JSON.parse(content) as unknown;
+      if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) raw = parsed as Record<string, unknown>;
+    } catch {
+      raw = null;
+    }
+    if (raw === null) {
+      violations.push({ ruleId: "MWG-GATE-02", message: `malformed receipt ${path} — unparseable evidence is a tamper signal`, severity: "blocking", file: path });
       continue;
     }
-    if (check.receipt && check.receipt.scopeRef === scopeRef) scoped.push({ path, receipt: check.receipt });
+    if (raw["scopeRef"] !== scopeRef) continue;
+    anyScoped = true;
+    if (raw["revision"] !== currentRevision) continue; // superseded — history, not evidence
+    /* Current-episode candidate: full structural validation. */
+    const check = validateReceiptContent(content, path);
+    if (!check.valid) {
+      violations.push({ ruleId: "MWG-GATE-02", message: `invalid current receipt ${path}: ${check.problems.join("; ")}`, severity: "blocking", file: path });
+      continue;
+    }
+    if (check.receipt) scopedCurrent.push({ path, receipt: check.receipt });
   }
   if (violations.length > 0) return { status: "fail", scopeRef, violations };
-  if (scoped.length === 0) {
+  if (!anyScoped) {
     violations.push({ ruleId: "MWG-GATE-03", message: `no guidance receipt answers scope "${scopeRef}" — run astro.guidance.search/retrieve before editing web-capability surfaces`, severity: "blocking" });
     return { status: "fail", scopeRef, violations };
   }
-  /* Episode semantics (RFC-0059 C02, OBS-D-1/D-2/D-4 resolution): the live
-     gate is a WORKING-EPISODE control. A receipt is current evidence iff its
-     revision equals HEAD at validation time — consultation and the work it
-     enables happen inside one episode with no intervening commits. When the
-     episode's work commits (receipts included in the same commit), HEAD moves
-     and the receipts become superseded HISTORICAL evidence: never blockers
-     (OBS-D-4), never passes. The non-self-referential audit invariant for
-     committed receipts: a receipt committed in commit C is well-formed
-     historical evidence iff receipt.revision === rev-parse(C^) — verifiable
-     at any later time without self-reference. */
-  let currentRevision: string | null = null;
-  try {
-    currentRevision = (await ctx.git.exec(["rev-parse", "HEAD"])).trim() || null;
-  } catch {
-    currentRevision = null;
-  }
-  /* OBS-D-1: fail closed when the revision cannot be resolved — an
-     unverifiable environment never passes evidence. */
-  if (!currentRevision) {
-    violations.push({
-      ruleId: "MWG-GATE-07",
-      message: "workspace revision unresolvable — the gate cannot verify episode binding and fails closed; guidance workflows require a git workspace",
-      severity: "blocking",
-    });
-    return { status: "fail", scopeRef, violations };
-  }
-  const current = scoped.filter((s) => s.receipt.revision === currentRevision);
-  if (current.length === 0) {
+  if (scopedCurrent.length === 0) {
     violations.push({
       ruleId: "MWG-GATE-05",
-      message: `scope "${scopeRef}" has ${scoped.length} receipt(s) but none answers the current episode (HEAD ${currentRevision.slice(0, 12)}) — superseded evidence is history, not a pass; re-run guidance operations in this episode`,
+      message: `scope "${scopeRef}" has receipts but none answers the current episode (HEAD ${currentRevision.slice(0, 12)}) — superseded evidence is history, not a pass; re-run guidance operations in this episode`,
       severity: "blocking",
     });
     return { status: "fail", scopeRef, violations };
   }
-  const successRetrieve = current.some((s) => s.receipt.operation === "retrieve" && s.receipt.status === "SUCCESS" && s.receipt.guideIds.length > 0);
+  /* OBS-A-13: exact-output evidence verification — every current SUCCESS
+     receipt's outputDigest must have its content-addressed output persisted
+     and re-digest to the same value. Missing or mismatched evidence means the
+     exact-output claim is unverifiable — fail closed. */
+  for (const s of scopedCurrent) {
+    if (s.receipt.status !== "SUCCESS" || typeof s.receipt.outputDigest !== "string") continue;
+    const evPath = `${EVIDENCE_DIR}/${s.receipt.outputDigest}.out`;
+    let evContent: string | null = null;
+    try {
+      evContent = await ctx.workspace.readFile(evPath);
+    } catch {
+      evContent = null;
+    }
+    if (evContent === null || sha256hex(evContent) !== s.receipt.outputDigest) {
+      violations.push({
+        ruleId: "MWG-GATE-08",
+        message: `receipt ${s.path} claims output digest ${s.receipt.outputDigest.slice(0, 12)}… but the exact output bytes are missing or mismatched at ${evPath} — unverifiable evidence`,
+        severity: "blocking",
+        file: s.path,
+      });
+    }
+  }
+  if (violations.length > 0) return { status: "fail", scopeRef, violations };
+  const successRetrieve = scopedCurrent.some((s) => s.receipt.operation === "retrieve" && s.receipt.status === "SUCCESS" && s.receipt.guideIds.length > 0);
   /* OBS-A-3: bounded-search evidence is DERIVED, never caller-declared — at
      least two distinct same-scope NO_MATCH search receipts (distinct input
      digests = distinct queries). */
   const noMatchDigests = new Set(
-    current.filter((s) => s.receipt.operation === "search" && s.receipt.status === "NO_MATCH").map((s) => s.receipt.inputDigest),
+    scopedCurrent.filter((s) => s.receipt.operation === "search" && s.receipt.status === "NO_MATCH").map((s) => s.receipt.inputDigest),
   );
   const boundedNoMatch = noMatchDigests.size >= 2;
   /* Pin identity: the receipt's provider integrity must match the CURRENTLY
      resolved pin — evidence from a different or since-changed provider
      install never passes. */
-  const resolution = resolveProvider();
-  if (resolution.ok && resolution.integrity) {
-    for (const s of current) {
-      if (s.receipt.providerIntegrity !== resolution.integrity) {
-        violations.push({
-          ruleId: "MWG-GATE-06",
-          message: `receipt ${s.path} carries provider integrity ${s.receipt.providerIntegrity.slice(0, 12)}… but the installed pin digests ${resolution.integrity.slice(0, 12)}… — provider changed since evidence`,
-          severity: "blocking",
-          file: s.path,
-        });
-      }
+  for (const s of scopedCurrent) {
+    if (s.receipt.providerIntegrity !== resolution.integrity) {
+      violations.push({
+        ruleId: "MWG-GATE-06",
+        message: `receipt ${s.path} carries provider integrity ${s.receipt.providerIntegrity.slice(0, 12)}… but the installed pin digests ${resolution.integrity.slice(0, 12)}… — provider changed since evidence`,
+        severity: "blocking",
+        file: s.path,
+      });
     }
-    if (violations.length > 0) return { status: "fail", scopeRef, violations };
   }
+  if (violations.length > 0) return { status: "fail", scopeRef, violations };
   if (!successRetrieve && !boundedNoMatch) {
     violations.push({
       ruleId: "MWG-GATE-04",

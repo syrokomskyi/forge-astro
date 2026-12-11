@@ -11,7 +11,7 @@ keyed by stable hash, never automatic fixes, never a quality pass.
 */
 import type { CommandModule, PluginContext } from "@warpgogol/forge/sdk";
 import { resolveProvider, spawnProvider, parseScanOutput, buildReceipt } from "../mwg/provider.ts";
-import { persistReceipt } from "../mwg/receipt.ts";
+import { persistReceipt, persistOutputEvidence } from "../mwg/receipt.ts";
 import { classifyScope, normalizeCandidates } from "../mwg/scan.ts";
 import { MWG_POLICY } from "../mwg/types.ts";
 
@@ -24,7 +24,7 @@ export const command: CommandModule = {
   },
   /* reads: the pinned provider package plus caller-supplied scan scope paths
      (dynamic, workspace-relative, enforced authored-source-only by classifyScope). */
-  reads: ["node_modules/modern-web-guidance", "<workspace>/<scope-flag>"],
+  reads: ["node_modules/modern-web-guidance", ".mwgrc", "<workspace>/<scope-flag>"],
   writes: ["docs/guidance/receipts", ".forge/tmp/mwg"],
   async run(ctx: PluginContext, args: Record<string, unknown>) {
     const rawScope = args["scope"];
@@ -66,6 +66,7 @@ export const command: CommandModule = {
       errorCode: status === "SUCCESS" ? null : status,
       resolution,
     });
+    if (spawned.stdout.length > 0) await persistOutputEvidence(ctx, spawned.stdout);
     const receiptPath = await persistReceipt(ctx, receipt);
     if (status !== "SUCCESS" || !report) {
       return {

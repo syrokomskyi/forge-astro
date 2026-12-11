@@ -10,7 +10,10 @@ every host forge version — no reliance on the host honoring spawn env.
 </purpose>
 <CHANGE_SUMMARY><item>RFC-0059 round-3: initial — host-independent env isolation.</item></CHANGE_SUMMARY>
 */
-const ALLOWED_KEYS = new Set(["PATH", "LANG", "LC_ALL", "LC_CTYPE", "SYSTEMROOT", "COMSPEC"]);
+/* RFC-0059 allowlist exactly: PATH + locale keys. SYSTEMROOT/COMSPEC were
+   dropped (OBS-B-9) — the privacy contract outranks Windows convenience;
+   Windows hosts needing them are a documented non-goal for this pin era. */
+const ALLOWED_KEYS = new Set(["PATH", "LANG", "LC_ALL", "LC_CTYPE"]);
 
 export async function runChildWrapper(argv: string[], env: NodeJS.ProcessEnv): Promise<void> {
   const [binPath, tmpDir, ...rest] = argv;

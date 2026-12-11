@@ -50,7 +50,9 @@ describe("packed artifact executes in a clean consumer install", () => {
     };
     const result = await gate.run(harnessCtx, { scope: "src/components" });
     expect(result.status).toBe("fail");
-    expect(JSON.stringify(result.violations)).toContain("MWG-GATE-03");
+    /* OBS-A-14: without a git-resolvable revision the gate fails closed as
+       unverifiable (MWG-GATE-07) — before even enumerating receipts. */
+    expect(JSON.stringify(result.violations)).toContain("MWG-GATE-07");
   }, 300000);
 
   it("packed gate PASSES on current-episode evidence and fails closed after the episode closes (OBS-E-2/D-2)", async () => {
@@ -82,7 +84,7 @@ describe("packed artifact executes in a clean consumer install", () => {
       status: "SUCCESS",
       exitCode: 0,
       durationMs: 10,
-      outputDigest: "f".repeat(64),
+      outputDigest: createHash("sha256").update("exact retrieve output bytes").digest("hex"),
       guideIds: ["dialog"],
       errorCode: null,
     };
@@ -90,6 +92,10 @@ describe("packed artifact executes in a clean consumer install", () => {
     receipt["policyDigest"] = createHash("sha256").update(canonicalJson(MWG_POLICY)).digest("hex");
     mkdirSync(join(consumer, "docs", "guidance", "receipts"), { recursive: true });
     writeFileSync(join(consumer, "docs", "guidance", "receipts", "current.json"), JSON.stringify(receipt, null, 2) + "\n");
+    /* OBS-A-13: the exact-output evidence file — content-addressed by the
+       very digest the receipt claims. */
+    mkdirSync(join(consumer, "docs", "guidance", "evidence"), { recursive: true });
+    writeFileSync(join(consumer, "docs", "guidance", "evidence", `${receipt["outputDigest"]}.out`), "exact retrieve output bytes");
     const gate = (await import(join(consumer, "node_modules", "@warpgogol", "forge-astro", "dist", "commands", "guidance-receipt-validate.js"))).default;
     const { readFileSync: rf, readdirSync: rd } = await import("node:fs");
     const harnessCtx = {
