@@ -92,7 +92,6 @@ export const command: CommandModule = {
     } else if (!spawned.overlimit && spawned.stdout.trim().length > 0) {
       guideContent = spawned.stdout;
     }
-    const errorLike = /error|not found|unknown id|usage:/i.test(spawned.stdout.slice(0, 400)) || /error/i.test(spawned.stderr.slice(0, 400));
     /* OBS-A-2: feature-gate failures map to POLICY_DENIED, and every requested
        id must be evidenced in the retrieved content — a batch with a gated or
        missing guide is never recorded as full SUCCESS. */
@@ -102,6 +101,11 @@ export const command: CommandModule = {
     /* OBS-A-26: temp-file guide content is decoded through the workspace port
        too — U+FFFD means the exact output bytes are unbindable, fail closed. */
     const guideLossy = typeof guideContent === "string" && guideContent.includes("\ufffd");
+    /* OBS-A-63 round-12: no substring error-heuristic in the SUCCESS
+       determination — legitimate pinned guides carry error/success wording
+       inside real content, so the strict-shape contract (Guide-for markers
+       + heading structure per validateRetrieveOutput) is the sole test;
+       genuine provider errors fail it naturally for lack of markers. */
     const validated = validateRetrieveOutput(guideContent, ids);
     const guideShaped = validated.guideShaped && !guideLossy;
     const missingIds = validated.missingIds;
@@ -111,7 +115,7 @@ export const command: CommandModule = {
         ? "INVALID_OUTPUT"
         : gateLike
           ? "POLICY_DENIED"
-          : guideContent === null || !guideShaped || errorLike || missingIds.length > 0
+          : guideContent === null || !guideShaped || missingIds.length > 0
             ? "INVALID_OUTPUT"
             : "SUCCESS";
     let revision: string | null = null;
