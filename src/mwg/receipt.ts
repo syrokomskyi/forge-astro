@@ -379,6 +379,37 @@ export async function validateScopeReceipts(ctx: PluginContext, scopeRef: string
     });
     return { status: "fail", scopeRef, violations };
   }
+  /* OBS-B-46: the receipt store's ancestors are validated BEFORE enumeration —
+     workspace.list follows symlinked parents, so validating only at read time
+     would already have exposed outside directory names. A symlinked or
+     unverifiable store fails the gate closed before any listing happens. */
+  {
+    const storeAncestors = [RECEIPT_DIR.split("/")[0]!, RECEIPT_DIR.split("/").slice(0, 2).join("/"), RECEIPT_DIR];
+    for (const ancestor of storeAncestors) {
+      try {
+        const st = await ctx.workspace.lstat(ancestor);
+        if (st.isSymbolicLink || !st.isDirectory) {
+          violations.push({
+            ruleId: "MWG-GATE-01",
+            message: `receipt store ancestor ${ancestor} is not a stable real directory — enumeration would follow redirects, gate fails closed`,
+            severity: "blocking",
+          });
+          return { status: "fail", scopeRef, violations };
+        }
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code === "ENOENT") {
+          /* absent store == no receipts — handled as empty below */
+          break;
+        }
+        violations.push({
+          ruleId: "MWG-GATE-01",
+          message: `receipt store ancestor ${ancestor} unverifiable — gate cannot establish store shape, fails closed`,
+          severity: "blocking",
+        });
+        return { status: "fail", scopeRef, violations };
+      }
+    }
+  }
   let entries: string[] = [];
   try {
     entries = await ctx.workspace.list(RECEIPT_DIR);

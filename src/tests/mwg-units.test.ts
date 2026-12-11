@@ -779,6 +779,19 @@ describe("historical receipt audit (OBS-D-5)", () => {
         readFile: async (p: string) => files[p] ?? "",
         readFileBytes: async (p: string) => new Uint8Array(Buffer.from(files[p] ?? "", "utf8")),
         readFileBytesNoFollow: async (p: string) => new Uint8Array(Buffer.from(files[p] ?? "", "utf8")),
+        lstat: async (p: string) => {
+          if (p in files) return { isSymbolicLink: false, isFile: true, isDirectory: false, size: files[p]!.length, mtimeMs: 0 };
+          /* receipt-store ancestors are real in-memory directories */
+          if (p === "docs" || p === "docs/guidance" || p === "docs/guidance/receipts") {
+            return { isSymbolicLink: false, isFile: false, isDirectory: true, size: 0, mtimeMs: 0 };
+          }
+          try {
+            return await realFsFallback.lstat(p);
+          } catch {
+            return { isSymbolicLink: false, isFile: false, isDirectory: true, size: 0, mtimeMs: 0 };
+          }
+        },
+        readlink: async (p: string) => realFsFallback.readlink(p),
       },
       git: {
         exec: async (args: string[]) => {
@@ -1068,6 +1081,13 @@ describe("audit byte-identity through git objects (OBS-A-22 round-11)", () => {
         readFile: async () => workDecoded,
         readFileBytes: async () => new Uint8Array(workBytes),
         readFileBytesNoFollow: async () => new Uint8Array(workBytes),
+        lstat: async (p: string) => {
+          if (p === "docs" || p === "docs/guidance" || p === "docs/guidance/receipts") {
+            return { isSymbolicLink: false, isFile: false, isDirectory: true, size: 0, mtimeMs: 0 };
+          }
+          return { isSymbolicLink: false, isFile: true, isDirectory: false, size: 1, mtimeMs: 0 };
+        },
+        readlink: async (p: string) => realFsFallback.readlink(p),
       },
       git: {
         exec: async (args: string[]) => {

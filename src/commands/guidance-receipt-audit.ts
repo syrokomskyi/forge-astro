@@ -42,8 +42,16 @@ export const command: CommandModule = {
             violations: [{ ruleId: "MWG-AUDIT-04", message: `receipt store ancestor ${ancestor} is not a stable real directory — audit reads would follow redirects, fail-closed`, severity: "blocking" as const }],
           };
         }
-      } catch {
-        /* missing ancestors are empty evidence, not tamper — enumeration reports it */
+      } catch (err) {
+        /* OBS-B-45: only a confirmed ENOENT-shaped absence continues — any
+           other lstat failure means the store shape is UNVERIFIABLE, and
+           enumerating it would expose unvalidated paths. Fail closed. */
+        if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
+          return {
+            status: "fail" as const,
+            violations: [{ ruleId: "MWG-AUDIT-04", message: `receipt store ancestor ${ancestor} unverifiable (non-ENOENT lstat failure) — audit cannot validate the store shape, fail-closed`, severity: "blocking" as const }],
+          };
+        }
       }
     }
     let entries: string[] = [];
@@ -79,22 +87,21 @@ export const command: CommandModule = {
     for (const entry of jsonEntries) {
       const path = `${RECEIPT_DIR}/${entry}`;
       let receiptRevision: string | null = null;
+      /* OBS-B-40: the bytes read here are the ONLY bytes the audit ever
+         consults for this receipt — a symlink-following re-read afterwards
+         could be swapped into outside content between the two reads. */
+      let currentBytes: string | null = null;
       try {
         const bytes = await ctx.workspace.readFileBytesNoFollow(path);
-        const parsed = JSON.parse(Buffer.from(bytes).toString("utf8")) as Record<string, unknown>;
+        currentBytes = Buffer.from(bytes).toString("utf8");
+        const parsed = JSON.parse(currentBytes) as Record<string, unknown>;
         receiptRevision = typeof parsed["revision"] === "string" ? parsed["revision"] : null;
       } catch {
         violations.push({ ruleId: "MWG-AUDIT-03", message: `unparseable committed receipt ${path}`, severity: "blocking", file: path });
         continue;
       }
-      /* OBS-A-22: read the CURRENT bytes once — the immutability check
-         below compares them against the blob at the introducing commit. */
-      let currentBytes: string | null = null;
-      try {
-        currentBytes = await ctx.workspace.readFile(path);
-      } catch {
-        currentBytes = null;
-      }
+      /* OBS-A-22: the immutability check compares the no-follow-read CURRENT
+         bytes against the blob at the introducing commit — no second read. */
       /* The commit that introduced this exact file path. */
       let introducing: string | null = null;
       let gitFailed = false;
