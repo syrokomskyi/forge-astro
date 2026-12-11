@@ -1,10 +1,14 @@
 schema: forge:plugin-manifest/v1
 id: forge-astro
-version: 1.2.5
+version: 1.3.0
 forgeRange: ">=10.0.0"
 capabilities:
-  filesystem: read
-  processSpawn: false
+  # Receipts are committed evidence records at docs/guidance/receipts/ (RFC-0059).
+  filesystem: readwrite
+  # The pinned MWG provider bin runs through process.execPath argv — never a
+  # shell; offline by construction (C01).
+  processSpawn:
+    - node
   network: false
   gitMutation: false
 registers:
@@ -12,4 +16,8 @@ registers:
   commands:
     - dist/commands/config-validate.js
     - dist/commands/content-collections-validate.js
+    - dist/commands/guidance-search.js
+    - dist/commands/guidance-retrieve.js
+    - dist/commands/guidance-receipt-validate.js
+    - dist/commands/modernize-scan.js
   skills: skills/

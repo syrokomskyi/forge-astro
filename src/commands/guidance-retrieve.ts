@@ -1,0 +1,75 @@
+/*
+<MODULE_CONTRACT>
+<purpose>
+astro.guidance.retrieve (RFC-0059) — retrieve full guidance for catalog ids from
+the pinned MWG provider, offline. Handles the pin's temp-file redirection under
+the validated contract. The receipt binds exact output digests.
+</purpose>
+<CHANGE_SUMMARY><item>RFC-0059: initial.</item></CHANGE_SUMMARY>
+*/
+import type { CommandModule, PluginContext } from "@warpgogol/forge/sdk";
+import { resolveProvider, spawnProvider, buildReceipt, readGuideTempFile } from "../mwg/provider.ts";
+import { persistReceipt } from "../mwg/receipt.ts";
+import { MWG_POLICY } from "../mwg/types.ts";
+
+const ID_SHAPE = /^[a-z0-9][a-z0-9._-]{0,120}$/i;
+
+export const command: CommandModule = {
+  id: "astro.guidance.retrieve",
+  scope: "workspace",
+  description: "Retrieve pinned Modern Web Guidance guides offline; persist a logical receipt",
+  async run(ctx: PluginContext, args: Record<string, unknown>) {
+    const idsRaw = args["ids"];
+    const ids = Array.isArray(idsRaw) ? idsRaw.filter((x): x is string => typeof x === "string") : typeof idsRaw === "string" ? idsRaw.split(",").map((s) => s.trim()).filter(Boolean) : [];
+    const scopeRef = typeof args["scope"] === "string" && args["scope"].length > 0 ? args["scope"] : "workspace";
+    if (ids.length === 0) {
+      return { status: "fail" as const, violations: [{ ruleId: "MWG-ARGS-01", message: "no guide ids passed — use --ids <id,…> from a prior search receipt", severity: "blocking" as const }] };
+    }
+    const bad = ids.filter((id) => !ID_SHAPE.test(id));
+    if (bad.length > 0) {
+      return { status: "fail" as const, violations: [{ ruleId: "MWG-ARGS-02", message: `malformed guide ids refused: ${bad.join(", ")}`, severity: "blocking" as const }] };
+    }
+    const resolution = resolveProvider();
+    if (!resolution.ok || !resolution.binPath) {
+      return { status: "fail" as const, violations: [{ ruleId: "MWG-PROVIDER-01", message: resolution.error ?? "provider unresolvable", severity: "blocking" as const }] };
+    }
+    const spawned = await spawnProvider(ctx, resolution.binPath, ["retrieve", ...ids], MWG_POLICY.timeoutMs.retrieve);
+    /* The pin prints either the guide text or a temp-file redirection notice
+       (large output). Validate the temp-file contract before trusting it. */
+    let outputDigestSource = spawned.stdout;
+    let guideContent: string | null = null;
+    const tmpMatch = spawned.stdout.match(/(?:written to|saved to|file:)\s*(\S*mwg-guide-\S+)/i) ?? spawned.stdout.trim().match(/^(\/\S*mwg-guide-\S+)$/);
+    if (tmpMatch) {
+      const tmp = readGuideTempFile(tmpMatch[1]!);
+      if (tmp) {
+        guideContent = tmp.content;
+        outputDigestSource = tmp.content;
+      }
+    } else if (!spawned.overlimit && spawned.stdout.trim().length > 0) {
+      guideContent = spawned.stdout;
+    }
+    const errorLike = /error|not found|unknown id|usage:/i.test(spawned.stdout.slice(0, 400)) || /error/i.test(spawned.stderr.slice(0, 400));
+    const status = spawned.timedOut ? "TIMEOUT" : spawned.overlimit ? "INVALID_OUTPUT" : guideContent === null || errorLike ? "INVALID_OUTPUT" : "SUCCESS";
+    const receipt = buildReceipt({
+      operation: "retrieve",
+      scopeRef,
+      inputs: { ids: [...ids].sort() },
+      status,
+      exitCode: spawned.exitCode,
+      durationMs: spawned.durationMs,
+      stdout: outputDigestSource,
+      guideIds: status === "SUCCESS" ? [...ids].sort() : [],
+      errorCode: status === "SUCCESS" ? null : status,
+      resolution,
+    });
+    const receiptPath = await persistReceipt(ctx, receipt);
+    return {
+      status: status === "SUCCESS" ? ("pass" as const) : ("fail" as const),
+      guideIds: receipt.guideIds,
+      receiptPath,
+      receiptStatus: status,
+      guidePreview: guideContent !== null ? guideContent.slice(0, 2000) : null,
+    };
+  },
+};
+export default command;

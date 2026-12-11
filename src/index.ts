@@ -1,14 +1,8 @@
-/*
-<MODULE_CONTRACT>
-<purpose>index — barrel re-exporting the public surface of its module cluster</purpose>
-<non-goals>
-  <item>Do not broaden this module's scope beyond its exports — sibling responsibilities live in their own modules of the same package.</item>
-</non-goals>
-</MODULE_CONTRACT>
-<CHANGE_SUMMARY>
-  <item>Compass hygiene remediation — no product-local RFC governs this change; the work is central WP-1 validation substance clearance under the business control plane.</item>
-</CHANGE_SUMMARY>
-*/
-
-// Scaffold — the plugin implementation lands at program WP-5 (Werkstatt RFC-1645).
-export {};
+export { resolveProvider, spawnProvider, parseSearchOutput, parseScanOutput, buildReceipt, readGuideTempFile } from "./mwg/provider.ts";
+export { checkQueryHygiene, parseMwgrc, MWGRC_TELEMETRY_OFF } from "./mwg/privacy.ts";
+export { persistReceipt, validateReceiptContent, validateScopeReceipts, receiptFileName, RECEIPT_DIR } from "./mwg/receipt.ts";
+export { classifyScope, normalizeCandidates, candidateKey } from "./mwg/scan.ts";
+export { MWG_POLICY, MWG_PIN_VERSION, canonicalJson } from "./mwg/types.ts";
+export type { MwgReceipt, MwgReceiptStatus, MwgOperation, MwgPolicy } from "./mwg/types.ts";
+export type { SearchHit, ScanFinding, ScanReport, ProviderResolution } from "./mwg/provider.ts";
+export type { Candidate, ScopeDecision } from "./mwg/scan.ts";

@@ -1,6 +1,6 @@
 {
   "name": "@warpgogol/forge-astro",
-  "version": "1.2.5",
+  "version": "1.3.0",
   "private": false,
   "type": "module",
   "license": "Apache-2.0",
@@ -17,13 +17,16 @@
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "lint": "echo lint-pending",
-    "test": "echo tests-pending"
+    "lint": "pnpm exec eslint \"src/**/*.ts\"",
+    "test": "vitest run"
   },
   "devDependencies": {
     "@types/node": "^26.5.1",
     "typescript": "~5.9.3",
-    "@warpgogol/forge": "workspace:*"
+    "@warpgogol/forge": "workspace:*",
+    "vitest": "^5.0.0",
+    "eslint": "^10.10.0",
+    "typescript-eslint": "8.70.0"
   },
   "files": [
     "dist",
@@ -37,5 +40,8 @@
   },
   "peerDependencies": {
     "@warpgogol/forge": "^10.1.0 || ^11.0.0"
+  },
+  "dependencies": {
+    "modern-web-guidance": "1.0.4"
   }
 }

@@ -1,0 +1,71 @@
+/*
+<MODULE_CONTRACT>
+<purpose>
+MWG receipt + status types (RFC-0059 Slice A). Logical receipts bind operation,
+provider pin, policy/input digests, scope and outcome for offline verification —
+never the upstream machine_id, never a wall-clock in digest inputs.
+</purpose>
+<CHANGE_SUMMARY><item>RFC-0059: initial.</item></CHANGE_SUMMARY>
+*/
+export const MWG_PIN_VERSION = "1.0.4";
+
+export type MwgOperation = "search" | "retrieve" | "list" | "legacy-scan";
+
+export type MwgReceiptStatus =
+  | "SUCCESS"
+  | "NO_MATCH"
+  | "POLICY_DENIED"
+  | "UNAVAILABLE"
+  | "TIMEOUT"
+  | "INVALID_OUTPUT"
+  | "SCOPE_DENIED"
+  | "EXECUTION_ERROR";
+
+export interface MwgReceipt {
+  schema: "forge-astro:mwg-receipt/v1";
+  operation: MwgOperation;
+  providerVersion: string;
+  /** sha256 of the provider package.json bytes as installed (pin evidence). */
+  providerIntegrity: string;
+  /** sha256 of canonical JSON of the policy inputs (pin, timeouts, caps). */
+  policyDigest: string;
+  /** sha256 of canonical JSON of the operation inputs (query/ids/scope). */
+  inputDigest: string;
+  /** repo-relative scope reference the receipt answers for (paths or task slug). */
+  scopeRef: string;
+  status: MwgReceiptStatus;
+  exitCode: number | null;
+  durationMs: number;
+  /** sha256 of exact stdout bytes when output exists; null otherwise. */
+  outputDigest: string | null;
+  guideIds: string[];
+  errorCode: string | null;
+  /** true when the query set documents a bounded NO_MATCH search workflow. */
+  boundedSearchEvidence?: boolean;
+}
+
+export interface MwgPolicy {
+  pinVersion: string;
+  timeoutMs: Record<MwgOperation, number>;
+  maxStdoutBytes: number;
+  maxStderrBytes: number;
+  maxGuideFileBytes: number;
+}
+
+export const MWG_POLICY: MwgPolicy = {
+  pinVersion: MWG_PIN_VERSION,
+  timeoutMs: { search: 30_000, retrieve: 30_000, list: 30_000, "legacy-scan": 180_000 },
+  maxStdoutBytes: 8 * 1024 * 1024,
+  maxStderrBytes: 256 * 1024,
+  maxGuideFileBytes: 2 * 1024 * 1024,
+};
+
+/** Canonical JSON: recursively sorted keys, no insignificant whitespace — the
+   single digest input form for receipts and policy. */
+export function canonicalJson(value: unknown): string {
+  if (value === null || typeof value !== "object") return JSON.stringify(value);
+  if (Array.isArray(value)) return "[" + value.map(canonicalJson).join(",") + "]";
+  const obj = value as Record<string, unknown>;
+  const keys = Object.keys(obj).filter((k) => obj[k] !== undefined).sort();
+  return "{" + keys.map((k) => JSON.stringify(k) + ":" + canonicalJson(obj[k])).join(",") + "}";
+}

@@ -1,0 +1,52 @@
+/*
+ Offline integration against the real installed pin (RFC-0059 T02 evidence):
+ no network — retrieval/search/list are offline operations in the pin; the test
+ spawns the provider exactly as the commands do and asserts the strict shapes.
+*/
+import { describe, it, expect } from "vitest";
+import { execFileSync } from "node:child_process";
+import { resolveProvider, parseSearchOutput, parseScanOutput } from "../mwg/provider.ts";
+import { MWG_POLICY } from "../mwg/types.ts";
+
+function runBin(binPath: string, argv: string[], timeoutMs: number): { stdout: string; exitCode: number } {
+  try {
+    const stdout = execFileSync(process.execPath, [binPath, ...argv, "--telemetry=false"], { timeout: timeoutMs, encoding: "utf8", maxBuffer: MWG_POLICY.maxStdoutBytes });
+    return { stdout, exitCode: 0 };
+  } catch (err) {
+    const e = err as { stdout?: string; status?: number };
+    return { stdout: e.stdout ?? "", exitCode: typeof e.status === "number" ? e.status : 1 };
+  }
+}
+
+describe("pinned provider resolution (offline)", () => {
+  it("resolves the exact 1.0.4 pin with integrity digest", () => {
+    const r = resolveProvider();
+    expect(r.ok).toBe(true);
+    expect(r.version).toBe("1.0.4");
+    expect(r.integrity).toMatch(/^[0-9a-f]{64}$/);
+    expect(r.binPath).toMatch(/modern-web\.mjs$/);
+  });
+});
+
+describe("real CLI output shapes (offline, no network)", () => {
+  it("search returns the strict [{id, description}] shape", () => {
+    const r = resolveProvider();
+    if (!r.ok || !r.binPath) return;
+    const out = runBin(r.binPath, ["search", "modal dialog"], MWG_POLICY.timeoutMs.search);
+    const hits = parseSearchOutput(out.stdout);
+    expect(hits).not.toBeNull();
+    expect(Array.isArray(hits)).toBe(true);
+  });
+
+  it("legacy-scan --json parses against the pinned shape on a synthetic fixture", () => {
+    const r = resolveProvider();
+    if (!r.ok || !r.binPath) return;
+    const out = runBin(r.binPath, ["legacy-scan", "src/tests/__fixtures__/legacy-fixture.html", "--json"], MWG_POLICY.timeoutMs["legacy-scan"]);
+    /* The pin may emit zero-finding output or findings — either way the shape
+       must parse strictly or be honestly INVALID_OUTPUT, never partial. */
+    const report = parseScanOutput(out.stdout);
+    if (out.stdout.trim().startsWith("{")) {
+      expect(report).not.toBeNull();
+    }
+  });
+});

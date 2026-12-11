@@ -1,0 +1,57 @@
+/*
+<MODULE_CONTRACT>
+<purpose>
+astro.guidance.search (RFC-0059) — deterministic offline guidance search against
+the pinned MWG catalog. Query hygiene enforced before spawn; the receipt is
+persisted immutably regardless of outcome (including NO_MATCH and failures —
+evidence, not verdicts).
+</purpose>
+<CHANGE_SUMMARY><item>RFC-0059: initial.</item></CHANGE_SUMMARY>
+*/
+import type { CommandModule, PluginContext } from "@warpgogol/forge/sdk";
+import { resolveProvider, spawnProvider, parseSearchOutput, buildReceipt } from "../mwg/provider.ts";
+import { checkQueryHygiene } from "../mwg/privacy.ts";
+import { persistReceipt } from "../mwg/receipt.ts";
+import { MWG_POLICY } from "../mwg/types.ts";
+
+export const command: CommandModule = {
+  id: "astro.guidance.search",
+  scope: "workspace",
+  description: "Search pinned Modern Web Guidance offline; persist a logical receipt",
+  async run(ctx: PluginContext, args: Record<string, unknown>) {
+    const rawQuery = typeof args["query"] === "string" ? args["query"] : "";
+    const scopeRef = typeof args["scope"] === "string" && args["scope"].length > 0 ? args["scope"] : "workspace";
+    const hygiene = checkQueryHygiene(rawQuery);
+    if (!hygiene.ok) {
+      return { status: "fail" as const, violations: [{ ruleId: "MWG-PRIVACY-01", message: `query refused: ${hygiene.reason}`, severity: "blocking" as const }] };
+    }
+    const resolution = resolveProvider();
+    if (!resolution.ok || !resolution.binPath) {
+      return { status: "fail" as const, violations: [{ ruleId: "MWG-PROVIDER-01", message: resolution.error ?? "provider unresolvable", severity: "blocking" as const }] };
+    }
+    const spawned = await spawnProvider(ctx, resolution.binPath, ["search", hygiene.query], MWG_POLICY.timeoutMs.search);
+    const hits = spawned.overlimit ? null : parseSearchOutput(spawned.stdout);
+    const status = spawned.timedOut ? "TIMEOUT" : spawned.overlimit ? "INVALID_OUTPUT" : hits === null ? "INVALID_OUTPUT" : hits.length === 0 ? "NO_MATCH" : "SUCCESS";
+    const receipt = buildReceipt({
+      operation: "search",
+      scopeRef,
+      inputs: { query: hygiene.query },
+      status,
+      exitCode: spawned.exitCode,
+      durationMs: spawned.durationMs,
+      stdout: spawned.stdout,
+      guideIds: hits?.map((h) => h.id) ?? [],
+      errorCode: status === "SUCCESS" || status === "NO_MATCH" ? null : status,
+      resolution,
+      boundedSearchEvidence: typeof args["boundedSearch"] === "boolean" ? args["boundedSearch"] : undefined,
+    });
+    const receiptPath = await persistReceipt(ctx, receipt);
+    return {
+      status: status === "INVALID_OUTPUT" || status === "TIMEOUT" ? ("fail" as const) : ("pass" as const),
+      hits: hits ?? [],
+      receiptPath,
+      receiptStatus: status,
+    };
+  },
+};
+export default command;

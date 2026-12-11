@@ -1,0 +1,173 @@
+import { describe, it, expect } from "vitest";
+import { checkQueryHygiene, parseMwgrc } from "../mwg/privacy.ts";
+import { parseSearchOutput, parseScanOutput, buildReceipt, type ProviderResolution } from "../mwg/provider.ts";
+import { validateReceiptContent } from "../mwg/receipt.ts";
+import { classifyScope, candidateKey, normalizeCandidates } from "../mwg/scan.ts";
+import { canonicalJson, MWG_POLICY } from "../mwg/types.ts";
+
+describe("query hygiene (C01 privacy)", () => {
+  it("accepts generic capability phrases", () => {
+    expect(checkQueryHygiene("modal dialog").ok).toBe(true);
+    expect(checkQueryHygiene("responsive image loading").ok).toBe(true);
+  });
+  it("rejects path-like content", () => {
+    expect(checkQueryHygiene("src/components/Modal.astro").ok).toBe(false);
+    expect(checkQueryHygiene("./pages/index").ok).toBe(false);
+  });
+  it("rejects URL-like content", () => {
+    expect(checkQueryHygiene("https://example.com/x").ok).toBe(false);
+  });
+  it("rejects secret-shaped content", () => {
+    expect(checkQueryHygiene("token: sk-abcdefghijklmnopqrstuvwxyz").ok).toBe(false);
+    expect(checkQueryHygiene("api_key=abc123").ok).toBe(false);
+  });
+  it("rejects overlong and empty queries", () => {
+    expect(checkQueryHygiene("").ok).toBe(false);
+    expect(checkQueryHygiene("a".repeat(200)).ok).toBe(false);
+    expect(checkQueryHygiene("one two three four five six seven eight nine").ok).toBe(false);
+  });
+});
+
+describe(".mwgrc fail-closed parsing", () => {
+  it("telemetry:false parses as off", () => {
+    expect(parseMwgrc('{"telemetry": false}').telemetryOff).toBe(true);
+  });
+  it("malformed JSON is fail-closed, never repaired", () => {
+    const r = parseMwgrc("{not json");
+    expect(r.malformed).toBe(true);
+    expect(r.telemetryOff).toBe(false);
+  });
+  it("absent or true telemetry is not off", () => {
+    expect(parseMwgrc("{}").telemetryOff).toBe(false);
+    expect(parseMwgrc('{"telemetry": true}').telemetryOff).toBe(false);
+  });
+});
+
+describe("strict output parsing (pin exits 0 on errors)", () => {
+  it("parses valid search hits", () => {
+    const hits = parseSearchOutput('[{"id":"a","description":"b"}]');
+    expect(hits).toEqual([{ id: "a", description: "b" }]);
+  });
+  it("empty array is valid zero-hit output, not an error", () => {
+    expect(parseSearchOutput("[]")).toEqual([]);
+  });
+  it("human-readable error text is INVALID_OUTPUT, never silent success", () => {
+    expect(parseSearchOutput("Error: unknown command")).toBeNull();
+    expect(parseSearchOutput("usage: modern-web-guidance search <query>")).toBeNull();
+  });
+  it("malformed hit entries invalidate the whole output", () => {
+    expect(parseSearchOutput('[{"id":"a"}]')).toBeNull();
+    expect(parseSearchOutput('[{"id":1,"description":"b"}]')).toBeNull();
+  });
+  it("scan output parses the pinned zero-finding shape as a valid empty scan", () => {
+    const report = parseScanOutput(JSON.stringify({
+      targets: ["src"], totalFindings: 0, guides: [], activeRuleCount: 52, activeGuideCount: 38, scannedFileCount: 1,
+      note: "No legacy patterns found",
+    }));
+    expect(report).not.toBeNull();
+    expect(report!.findings).toEqual([]);
+    expect(report!.scannedFileCount).toBe(1);
+    expect(report!.activeRuleCount).toBe(52);
+    expect(report!.partialCoverage).toBe(true);
+  });
+  it("scan output normalizes nested findings from guides[].rules[].findings[]", () => {
+    const report = parseScanOutput(JSON.stringify({
+      targets: ["src"], totalFindings: 1, activeRuleCount: 52, activeGuideCount: 38, scannedFileCount: 3,
+      guides: [{ guideId: "logical-properties", count: 1, rules: [{ ruleId: "physical-margin", count: 1, findings: [{ file: "src/a.css", line: 3, message: "use margin-inline-start", lineContent: "margin-left: 2rem;" }] }] }],
+    }));
+    expect(report).not.toBeNull();
+    expect(report!.findings).toHaveLength(1);
+    expect(report!.findings[0]!.ruleId).toBe("physical-margin");
+    expect(report!.findings[0]!.path).toBe("src/a.css");
+    expect(report!.findings[0]!.guideIds).toEqual(["logical-properties"]);
+    expect(report!.findings[0]!.excerpt).toBe("margin-left: 2rem;");
+  });
+  it("scan output with malformed nested structure is invalid", () => {
+    expect(parseScanOutput('{"targets":[],"totalFindings":0,"guides":[{}],"activeRuleCount":1,"scannedFileCount":1}')).toBeNull();
+    expect(parseScanOutput('{"findings": {}}')).toBeNull();
+    expect(parseScanOutput("scan complete")).toBeNull();
+  });
+});
+
+describe("receipt construction", () => {
+  const resolution: ProviderResolution = { ok: true, binPath: "/x", version: "1.0.4", integrity: "abc", error: null };
+  it("digests are stable for identical inputs regardless of key order", () => {
+    const a = buildReceipt({ operation: "search", scopeRef: "s", inputs: { query: "q" }, status: "SUCCESS", exitCode: 0, durationMs: 5, stdout: "out", guideIds: ["g"], errorCode: null, resolution });
+    const b = buildReceipt({ operation: "search", scopeRef: "s", inputs: { query: "q" }, status: "SUCCESS", exitCode: 0, durationMs: 5, stdout: "out", guideIds: ["g"], errorCode: null, resolution });
+    expect(a.inputDigest).toBe(b.inputDigest);
+    expect(a.outputDigest).toBe(b.outputDigest);
+    expect(a.policyDigest).toBe(b.policyDigest);
+  });
+  it("input digest changes when the query changes", () => {
+    const mk = (q: string) => buildReceipt({ operation: "search", scopeRef: "s", inputs: { query: q }, status: "SUCCESS", exitCode: 0, durationMs: 1, stdout: "", guideIds: [], errorCode: null, resolution });
+    expect(mk("q1").inputDigest).not.toBe(mk("q2").inputDigest);
+  });
+  it("empty stdout yields null outputDigest", () => {
+    const r = buildReceipt({ operation: "list", scopeRef: "s", inputs: {}, status: "SUCCESS", exitCode: 0, durationMs: 1, stdout: "", guideIds: [], errorCode: null, resolution });
+    expect(r.outputDigest).toBeNull();
+  });
+});
+
+describe("receipt content validation (fail-closed)", () => {
+  const good = buildReceipt({
+    operation: "retrieve", scopeRef: "src/pages", inputs: { ids: ["x"] }, status: "SUCCESS",
+    exitCode: 0, durationMs: 3, stdout: "body", guideIds: ["x"], errorCode: null,
+    resolution: { ok: true, binPath: "/x", version: "1.0.4", integrity: "i", error: null },
+  });
+  it("a well-formed receipt validates", () => {
+    const v = validateReceiptContent(JSON.stringify(good), "r.json");
+    expect(v.valid).toBe(true);
+  });
+  it("malformed JSON never passes", () => {
+    expect(validateReceiptContent("{bad", "r.json").valid).toBe(false);
+  });
+  it("missing required fields never pass", () => {
+    const broken = { ...good } as Record<string, unknown>;
+    delete broken["inputDigest"];
+    expect(validateReceiptContent(JSON.stringify(broken), "r.json").valid).toBe(false);
+  });
+  it("unknown status never passes", () => {
+    const broken = { ...good, status: "PASSED" };
+    expect(validateReceiptContent(JSON.stringify(broken), "r.json").valid).toBe(false);
+  });
+});
+
+describe("scan scope enforcement (C04)", () => {
+  it("accepts authored source files and directories", () => {
+    const d = classifyScope(["src/pages/index.astro", "src"]);
+    expect(d.accepted).toContain("src/pages/index.astro");
+    expect(d.accepted).toContain("src");
+  });
+  it("refuses dependency and build-output paths with reasons", () => {
+    const d = classifyScope(["node_modules/x/index.js", "dist/out.html", "src/.astro/types.d.ts"]);
+    expect(d.accepted).toHaveLength(0);
+    expect(d.refused.map((r) => r.reason).join()).toMatch(/node_modules/);
+  });
+  it("refuses secrets-shaped paths", () => {
+    const d = classifyScope(["src/.env.local", "secrets/keys.ts"]);
+    expect(d.accepted).toHaveLength(0);
+  });
+  it("refuses unsupported extensions", () => {
+    const d = classifyScope(["assets/logo.png"]);
+    expect(d.accepted).toHaveLength(0);
+  });
+});
+
+describe("candidate keys", () => {
+  it("stable for same finding+revision, distinct across revisions", () => {
+    const f = { ruleId: "r", path: "p", line: 1, column: 2, excerpt: "e", message: "m", guideIds: [] };
+    expect(candidateKey(f, "rev1")).toBe(candidateKey(f, "rev1"));
+    expect(candidateKey(f, "rev1")).not.toBe(candidateKey(f, "rev2"));
+    const c = normalizeCandidates([f], "rev1");
+    expect(c[0]!.key).toHaveLength(20);
+  });
+});
+
+describe("canonical json", () => {
+  it("sorts keys recursively", () => {
+    expect(canonicalJson({ b: 1, a: { d: 2, c: 3 } })).toBe('{"a":{"c":3,"d":2},"b":1}');
+  });
+  it("policy digest input is well-defined", () => {
+    expect(canonicalJson(MWG_POLICY)).toContain('"pinVersion":"1.0.4"');
+  });
+});

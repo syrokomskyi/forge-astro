@@ -1,0 +1,60 @@
+# guidance-protocol.v1 — FROZEN pre-trial evaluation protocol (RFC-0059 Slice D,
+# RFC-0004 pattern). Amendment by new revision only; trial execution is
+# operator-gated spend and not part of implementation scope.
+schema: forge-astro:guidance-benchmark/v1
+revision: v1
+frozenAt: "2026-12-11"
+arms:
+  A:
+    label: "no guidance — agent baseline"
+    guidance: none
+  B:
+    label: "pinned offline guidance workflow"
+    guidance: search-retrieve-receipt
+  C:
+    label: "guidance + scan candidates"
+    guidance: search-retrieve-receipt-plus-scan
+tasks:
+  - id: E01
+    brief: "implement an accessible modal dialog component"
+    surface: component
+  - id: E02
+    brief: "implement a validated form with platform-native semantics"
+    surface: component
+  - id: E03
+    brief: "implement responsive image loading"
+    surface: page
+  - id: E04
+    brief: "modernize a legacy layout slice (physical CSS, presentational markup)"
+    surface: modernization
+  - id: E05
+    brief: "implement motion respecting reduced-motion preference"
+    surface: component
+  - id: E06
+    brief: "implement a data table with semantic structure"
+    surface: component
+  - id: E07
+    brief: "implement view transitions for a navigation flow"
+    surface: page
+  - id: E08
+    brief: "implement offline-tolerant media playback controls"
+    surface: component
+metrics:
+  - guide-conformance rate (rubric-scored per task, frozen rubric below)
+  - obsolete-pattern count in produced diff (deterministic scan + manual review)
+  - receipt validity (arm B/C: gate must pass)
+  - cost: tokens + wall time per task
+costCaps:
+  maxTasksPerArm: 8
+  maxParallelTrials: 1
+  requiresOperatorAuthorization: true
+rubric:
+  scale: "0..2 per criterion: absent / partial / correct"
+  criteria:
+    - uses current platform primitives over legacy patterns
+    - accessibility semantics correct for the target surface
+    - no obsolete pattern introduced
+    - guidance citations match the actual artifact (arms B/C)
+calibrationFixtures:
+  zeroSpend: true
+  note: "calibration fixtures are synthetic and run offline; model trials are gated spend"

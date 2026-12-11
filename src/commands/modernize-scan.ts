@@ -1,0 +1,85 @@
+/*
+<MODULE_CONTRACT>
+<purpose>
+astro.modernize.scan (RFC-0059 Slice C) — explicit-scope modernization scan over
+the pinned provider's legacy-scan. Authored-source-only scope enforcement;
+honest coverage accounting (scanned/skipped/active-rule counts, partial
+coverage surfaced). Output is an advisory candidate register — review items
+keyed by stable hash, never automatic fixes, never a quality pass.
+</purpose>
+<CHANGE_SUMMARY><item>RFC-0059: initial.</item></CHANGE_SUMMARY>
+*/
+import type { CommandModule, PluginContext } from "@warpgogol/forge/sdk";
+import { resolveProvider, spawnProvider, parseScanOutput, buildReceipt } from "../mwg/provider.ts";
+import { persistReceipt } from "../mwg/receipt.ts";
+import { classifyScope, normalizeCandidates } from "../mwg/scan.ts";
+import { MWG_POLICY } from "../mwg/types.ts";
+
+export const command: CommandModule = {
+  id: "astro.modernize.scan",
+  scope: "workspace",
+  description: "Modernization scan over pinned legacy-scan: advisory candidate register",
+  async run(ctx: PluginContext, args: Record<string, unknown>) {
+    const rawScope = args["scope"];
+    const scopeList = Array.isArray(rawScope) ? rawScope.filter((x): x is string => typeof x === "string") : typeof rawScope === "string" ? rawScope.split(",").map((s) => s.trim()).filter(Boolean) : [];
+    if (scopeList.length === 0) {
+      return { status: "fail" as const, violations: [{ ruleId: "MWG-SCOPE-01", message: "explicit scan scope required — pass --scope <path,…>; blanket repository scans are refused", severity: "blocking" as const }] };
+    }
+    const decision = classifyScope(scopeList);
+    if (decision.accepted.length === 0) {
+      return { status: "fail" as const, violations: [{ ruleId: "MWG-SCOPE-02", message: `scope empty after enforcement: ${decision.refused.map((r) => `${r.path} (${r.reason})`).join("; ")}`, severity: "blocking" as const }] };
+    }
+    const resolution = resolveProvider();
+    if (!resolution.ok || !resolution.binPath) {
+      return { status: "fail" as const, violations: [{ ruleId: "MWG-PROVIDER-01", message: resolution.error ?? "provider unresolvable", severity: "blocking" as const }] };
+    }
+    const scopeRef = decision.accepted.join(",");
+    const spawned = await spawnProvider(ctx, resolution.binPath, ["legacy-scan", ...decision.accepted, "--json"], MWG_POLICY.timeoutMs["legacy-scan"]);
+    const report = spawned.overlimit ? null : parseScanOutput(spawned.stdout);
+    const status = spawned.timedOut ? "TIMEOUT" : spawned.overlimit ? "INVALID_OUTPUT" : report === null ? "INVALID_OUTPUT" : "SUCCESS";
+    /* Revision binding for candidate keys: the workspace revision is evidence
+       context; fall back to content-only keys when unresolvable. */
+    let revision = "unknown";
+    try {
+      revision = (await ctx.git.exec(["rev-parse", "HEAD"])).trim() || "unknown";
+    } catch {
+      revision = "unknown";
+    }
+    const candidates = report ? normalizeCandidates(report.findings, revision) : [];
+    const receipt = buildReceipt({
+      operation: "legacy-scan",
+      scopeRef,
+      inputs: { scope: [...decision.accepted].sort(), revision },
+      status,
+      exitCode: spawned.exitCode,
+      durationMs: spawned.durationMs,
+      stdout: spawned.stdout,
+      guideIds: [...new Set(candidates.flatMap((c) => c.guideIds))].sort(),
+      errorCode: status === "SUCCESS" ? null : status,
+      resolution,
+    });
+    const receiptPath = await persistReceipt(ctx, receipt);
+    if (status !== "SUCCESS" || !report) {
+      return {
+        status: "fail" as const,
+        receiptPath,
+        receiptStatus: status,
+        violations: [{ ruleId: "MWG-SCAN-01", message: `scan did not produce valid output (${status}) — unavailability never masquerades as zero findings`, severity: "blocking" as const }],
+      };
+    }
+    return {
+      status: "pass" as const,
+      receiptPath,
+      candidates,
+      coverage: {
+        scannedFileCount: report.scannedFileCount,
+        skippedFileCount: report.skippedFileCount,
+        activeRuleCount: report.activeRuleCount,
+        partialCoverage: report.partialCoverage,
+        refusedScope: decision.refused,
+      },
+      note: "Candidates are advisory review items — zero candidates is not a quality pass; scanner catalog coverage is partial by design.",
+    };
+  },
+};
+export default command;
