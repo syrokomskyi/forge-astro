@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll } from "vitest";
-import { checkQueryHygiene, parseMwgrc } from "../mwg/privacy.ts";
+import { checkQueryHygiene, checkScopeRef, parseMwgrc } from "../mwg/privacy.ts";
 import { parseSearchOutput, parseScanOutput, buildReceipt, type ProviderResolution } from "../mwg/provider.ts";
 import { validateReceiptContent } from "../mwg/receipt.ts";
 import { classifyScope, candidateKey, normalizeCandidates } from "../mwg/scan.ts";
@@ -248,6 +248,17 @@ describe("scan scope enforcement (C04)", () => {
   it("refuses secrets-shaped paths", () => {
     const d = classifyScope(["src/.env.local", "secrets/keys.ts"]);
     expect(d.accepted).toHaveLength(0);
+  });
+  it("OBS-B-59: descendants of .env directories are refused exactly like .env itself", () => {
+    const d = classifyScope([".env/x.html", "src/.env/x.html"]);
+    expect(d.accepted).toEqual([]);
+    expect(d.refused.length).toBe(2);
+  });
+  it("OBS-B-59: checkScopeRef refuses .env descendants — same slash coherence", () => {
+    for (const ref of [".env/x.html", "src/.env/secret/x.css"]) {
+      expect(checkScopeRef(ref).ok).toBe(false);
+    }
+    expect(checkScopeRef("src/env/x.ts").ok).toBe(true);
   });
   it("defers extension validation to expansion — dotted directories stay candidates (OBS-A-34)", async () => {
     /* lexical classification no longer refuses unsupported extensions:

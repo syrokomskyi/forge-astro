@@ -15,7 +15,7 @@ import type { ScanFinding } from "./provider.ts";
 const REFUSED_SEGMENTS = new Set(["node_modules", "dist", "build", ".astro", ".git", "vendor", ".output", "coverage", ".cache", "generated", ".forge"]);
 /* Exact directory names count too: `secrets` itself, `foo/secrets`, and any
    `.env*` file are refused — descendants included by the trailing slash. */
-const SECRET_SHAPED_PATH = /(?:^|\/)(?:\.env(?:\.|$)|secrets?(?:\/|\.|$))/i;
+const SECRET_SHAPED_PATH = /(?:^|\/)(?:\.env(?:\/|\.|$)|secrets?(?:\/|\.|$))/i;
 export const SCANNABLE_EXTENSIONS = new Set([".astro", ".html", ".css", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".vue", ".svelte"]);
 
 export interface ScopeDecision {

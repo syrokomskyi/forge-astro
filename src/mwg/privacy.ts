@@ -202,7 +202,7 @@ export function checkScopeRef(scopeRef: string): { ok: boolean; reason: string |
      "secrets /x" IS secrets/x there. Canonicalize each segment before the
      secrets-shaped test so aliases never reach the filesystem. */
   const canonical = normalized.split("/").map((seg) => seg.replace(/[. ]+$/, "")).join("/");
-  if (/(?:^|\/)(?:\.env(?:\.|$)|secrets?(?:\/|\.|$))/i.test(canonical)) return { ok: false, reason: "secrets-shaped scope refused" };
+  if (/(?:^|\/)(?:\.env(?:\/|\.|$)|secrets?(?:\/|\.|$))/i.test(canonical)) return { ok: false, reason: "secrets-shaped scope refused" };
   if (/[\x00-\x1f]/.test(scopeRef)) return { ok: false, reason: "control characters in scope refused" };
   /* Credential-shaped, URL-shaped, and secret-shaped values are never
      persisted — the receipt commits this string verbatim into the repository
