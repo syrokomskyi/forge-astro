@@ -291,6 +291,28 @@ describe("scan scope enforcement (C04)", () => {
     const out2 = await expandScopeEntries(["src/components.v2"], io as never);
     expect(out2.refused.filter((r) => r.path === "src/components.v2" && r.reason.includes("unsupported extension"))).toHaveLength(0);
   });
+  it("OBS-A-67: special files are refused, never silently omitted — explicit and descendant branches", async () => {
+    const { expandScopeEntries } = await import("../mwg/scan.ts");
+    const special = { isSymbolicLink: false, isFile: false, isDirectory: false };
+    const io = {
+      lstat: async (p: string) => {
+        if (p === "src") return { isSymbolicLink: false, isFile: false, isDirectory: true };
+        if (p === "src/fifo" || p === "fifo-in-root") return special;
+        if (p === "src/ok.ts") return { isSymbolicLink: false, isFile: true, isDirectory: false };
+        throw Object.assign(new Error("missing"), { code: "ENOENT" });
+      },
+      readdir: async (d: string) => d === "src" ? [{ name: "fifo", isFile: false, isDirectory: false }, { name: "ok.ts", isFile: true, isDirectory: false }] : [],
+      readdirBounded: async (d: string) => ({ entries: d === "src" ? [{ name: "fifo", isFile: false, isDirectory: false }, { name: "ok.ts", isFile: true, isDirectory: false }] : [], truncated: false }),
+    };
+    /* explicit branch: a FIFO scope entry is refused, not dropped */
+    const out = await expandScopeEntries(["fifo-in-root"], io as never);
+    expect(out.files).toHaveLength(0);
+    expect(out.refused.some((r) => r.path === "fifo-in-root" && r.reason.includes("special file"))).toBe(true);
+    /* descendant branch: a FIFO inside an accepted directory is refused too */
+    const out2 = await expandScopeEntries(["src"], io as never);
+    expect(out2.files).toEqual(["src/ok.ts"]);
+    expect(out2.refused.some((r) => r.path === "src/fifo" && r.reason.includes("special file"))).toBe(true);
+  });
 });
 
 describe("candidate keys", () => {

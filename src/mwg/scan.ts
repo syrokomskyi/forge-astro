@@ -256,6 +256,11 @@ export async function expandScopeEntries(
           continue;
         }
         files.push(rel);
+      } else {
+        /* OBS-A-67 round-15: special files (FIFO/socket/device — neither
+           regular file nor directory) are REFUSED coverage, never silently
+           omitted — silent omission disappears them from honest coverage. */
+        refused.push({ path: rel, reason: "special file — scan scope admits regular files and directories only" });
       }
     }
   };
@@ -300,6 +305,10 @@ export async function expandScopeEntries(
         break;
       }
       files.push(entry);
+    } else {
+      /* OBS-A-67 round-15: special files are refused, never silently omitted —
+         same honest-coverage doctrine as the descendant branch above. */
+      refused.push({ path: entry, reason: "special file — scan scope admits regular files and directories only" });
     }
   }
   return { files: [...new Set(files)].sort(), refused, truncated };
