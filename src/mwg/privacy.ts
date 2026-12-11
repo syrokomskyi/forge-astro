@@ -66,6 +66,11 @@ const STRICT_SECRET_LABEL_VALUE = new RegExp("(?:api[\\s_-]?key|secret(?:[\\s_-]
    credentials lacking the full upper+lower+digit mixture remain the label
    rules' domain — shape detection is never the only control (argv text is
    inert to the offline pin). */
+/* OBS-B-53 round-30, documented design limitation (RFC-0059 threat model
+   item 4): tokens whose character structure mimics camelCase morphemes
+   (4+ lowercase runs) are information-theoretically indistinguishable from
+   legitimate technical identifiers — this detector deliberately does not
+   reject them, and the RFC bounds the residual instead of escalating regex. */
 function carriesCredentialShapedWindow(text: string): boolean {
   for (const run of text.matchAll(/[A-Za-z0-9+/=_-]{20,}/g)) {
     const str = run[0];
