@@ -76,20 +76,30 @@ export const command: CommandModule = {
         results.push({ path, introducingCommit: null, parentOfIntroducing: null, receiptRevision, consistent: true, note: "uncommitted or untracked — live-episode artifact, outside historical audit scope" });
         continue;
       }
+      /* OBS-A-20: rev-list --parents distinguishes a CONFIRMED root commit
+         (output carries the commit alone) from a failed lookup (nonzero exit)
+         in a single invocation — rev-parse <c>^ cannot. */
       let parent: string | null = null;
       let parentFailed = false;
+      let isRoot = false;
       try {
-        parent = (await ctx.git.exec(["rev-parse", `${introducing}^`])).trim() || null;
+        const line = (await ctx.git.exec(["rev-list", "--parents", "-n", "1", introducing])).trim();
+        const parts = line.split(/\s+/).filter(Boolean);
+        if (parts.length === 0 || parts[0] !== introducing) {
+          parentFailed = true;
+        } else if (parts.length === 1) {
+          isRoot = true;
+        } else {
+          parent = parts[1] ?? null;
+        }
       } catch {
-        /* A rev-parse error is NOT proof of a root commit — a root commit
-           produces a valid empty-or-error answer indistinguishable here, so
-           the honest classification is unverifiable (OBS-A-15 round-6). */
         parentFailed = true;
       }
       if (parentFailed) {
         violations.push({ ruleId: "MWG-AUDIT-02", message: `parent resolution failed for ${path} introducing commit — historical evidence unverifiable`, severity: "blocking", file: path });
         continue;
       }
+      if (isRoot) parent = null;
       /* Root-commit edge: a receipt committed in the very first commit carries
          the pre-history null revision expectation — treated as inconsistent
          unless revision is null. */

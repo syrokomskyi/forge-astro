@@ -46,7 +46,9 @@ export interface MwgReceipt {
   outputDigest: string | null;
   guideIds: string[];
   errorCode: string | null;
-  /** true when the query set documents a bounded NO_MATCH search workflow. */
+  /** DEPRECATED round-8 (OBS-C-12): boundedness is derived at the gate
+     from distinct query values, never stored — field retained for backward
+     compatibility of committed receipts only, never written nor read. */
   boundedSearchEvidence?: boolean;
 }
 

@@ -3,7 +3,10 @@
 Every provider invocation persists an immutable receipt at
 `docs/guidance/receipts/<content-hash>.json` — committed evidence, written
 once, never edited. Fields: operation, providerVersion, providerIntegrity
-(sha256 of the installed provider package.json), policyDigest, inputDigest
+(sha256 over the canonical package.json digest plus the digests of every
+executable the pin spawns — modern-web.mjs, search.mjs, legacy-scan.mjs —
+read through the workspace port; installs whose bytes are unreadable fail
+closed), policyDigest, inputDigest
 (canonical JSON of operation inputs), scopeRef, status, exitCode-or-null,
 durationMs, outputDigest (sha256 of exact output bytes), guideIds, errorCode.
 
@@ -16,7 +19,9 @@ error, never partial success.
 
 Passes for a scopeRef only when a stored receipt is structurally valid,
 answers that exact scope, and is either a SUCCESS retrieve carrying guideIds
-or a NO_MATCH with boundedSearchEvidence. Everything else fails closed.
+or bounded NO_MATCH evidence — at least two distinct same-scope NO_MATCH
+search receipts with distinct query values, derived at the gate (never
+caller-declared). Everything else fails closed.
 
 ## Privacy
 

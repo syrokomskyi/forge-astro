@@ -427,7 +427,6 @@ export function buildReceipt(input: ReceiptInput): MwgReceipt {
     outputDigest: input.stdout !== null && input.stdout.length > 0 ? sha256hex(input.stdout) : null,
     guideIds: [...input.guideIds].sort(),
     errorCode: input.errorCode,
-    ...(input.boundedSearchEvidence !== undefined ? { boundedSearchEvidence: input.boundedSearchEvidence } : {}),
   };
 }
 

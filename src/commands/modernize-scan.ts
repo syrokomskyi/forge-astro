@@ -42,6 +42,15 @@ export const command: CommandModule = {
     if (scopeList.length === 0) {
       return { status: "fail" as const, violations: [{ ruleId: "MWG-SCOPE-01", message: "explicit scan scope required — pass --scope <path,…>; blanket repository scans are refused", severity: "blocking" as const }] };
     }
+    /* OBS-B-12 round-8: scope hygiene runs BEFORE any classification,
+       expansion, or filesystem access — an invalid scope never reaches the
+       filesystem nor error interpolation. */
+    for (const entry of scopeList) {
+      const pre = checkScopeRef(entry);
+      if (!pre.ok) {
+        return { status: "fail" as const, violations: [{ ruleId: "MWG-PRIVACY-02", message: `scan scope entry refused: ${pre.reason}`, severity: "blocking" as const }] };
+      }
+    }
     const decision = classifyScope(scopeList);
     if (decision.accepted.length === 0) {
       return { status: "fail" as const, violations: [{ ruleId: "MWG-SCOPE-02", message: `scope empty after enforcement: ${decision.refused.map((r) => `${r.path} (${r.reason})`).join("; ")}`, severity: "blocking" as const }] };

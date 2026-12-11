@@ -116,6 +116,21 @@ export function validateReceiptContent(content: string, path: string): ReceiptVa
     problems.push("outputDigest neither null nor a sha256 hex digest");
   }
   if (parsed["exitCode"] !== null && typeof parsed["exitCode"] !== "number") problems.push("exitCode neither number nor null");
+  /* OBS-C-11: durationMs is a numeric contract — finite, non-negative. */
+  if (typeof parsed["durationMs"] !== "number" || !Number.isFinite(parsed["durationMs"] as number) || (parsed["durationMs"] as number) < 0) problems.push("durationMs not a finite non-negative number");
+  /* OBS-A-19: operation-specific input shapes — unrestricted extra fields
+     must never mint distinct inputDigests for identical operations. */
+  if (typeof parsed["inputs"] === "object" && parsed["inputs"] !== null) {
+    const inp = parsed["inputs"] as Record<string, unknown>;
+    const keys = Object.keys(inp).sort();
+    if (parsed["operation"] === "search") {
+      if (keys.length !== 1 || keys[0] !== "query" || typeof inp["query"] !== "string") problems.push("search inputs must be exactly {query: string}");
+    } else if (parsed["operation"] === "retrieve") {
+      if (keys.length !== 1 || keys[0] !== "ids" || !Array.isArray(inp["ids"]) || (inp["ids"] as unknown[]).some((x) => typeof x !== "string")) problems.push("retrieve inputs must be exactly {ids: string[]}");
+    } else if (parsed["operation"] === "legacy-scan") {
+      if (keys.length !== 1 || keys[0] !== "scope" || !Array.isArray(inp["scope"]) || (inp["scope"] as unknown[]).some((x) => typeof x !== "string")) problems.push("scan inputs must be exactly {scope: string[]}");
+    }
+  }
   /* OBS-D-1: identity + digest consistency — the gate re-derives every digest
      it relies on. Wrong pin, wrong policy, foreign integrity shape, or an
      inputDigest that does not recompute from the verbatim inputs is stale or
@@ -298,10 +313,18 @@ export async function validateScopeReceipts(ctx: PluginContext, scopeRef: string
   /* OBS-A-3: bounded-search evidence is DERIVED, never caller-declared — at
      least two distinct same-scope NO_MATCH search receipts (distinct input
      digests = distinct queries). */
-  const noMatchDigests = new Set(
-    scopedCurrent.filter((s) => s.receipt.operation === "search" && s.receipt.status === "NO_MATCH").map((s) => s.receipt.inputDigest),
+  /* OBS-A-19: boundedness derives from distinct normalized QUERY VALUES,
+     never raw input digests — identical queries with different smuggled
+     extra fields can no longer mint fake distinctness (input shapes are
+     validated strictly above, but the query value is the honest semantic
+     unit of a bounded search regardless). */
+  const noMatchQueries = new Set(
+    scopedCurrent
+      .filter((s) => s.receipt.operation === "search" && s.receipt.status === "NO_MATCH")
+      .map((s) => (s.receipt.inputs as Record<string, unknown>)["query"])
+      .filter((q): q is string => typeof q === "string"),
   );
-  const boundedNoMatch = noMatchDigests.size >= 2;
+  const boundedNoMatch = noMatchQueries.size >= 2;
   /* Pin identity: the receipt's provider integrity must match the CURRENTLY
      resolved pin — evidence from a different or since-changed provider
      install never passes. */

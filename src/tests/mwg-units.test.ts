@@ -253,6 +253,89 @@ describe("query hygiene punctuation-adjacent domains (OBS-B-13)", () => {
   });
 });
 
+describe("command-to-gate integrity coherence (OBS-E-11)", () => {
+  it("a receipt persisted by the search command carries the integrity the gate verifies", async () => {
+    const { resolveProvider, bindProviderIntegrity, buildReceipt } = await import("../mwg/provider.ts");
+    const { validateScopeReceipts, persistReceipt, persistOutputEvidence } = await import("../mwg/receipt.ts");
+    const HEAD = "2".repeat(40);
+    /* self-contained harness: in-memory files plus real-fs fallback for the
+       pin's executable bytes, mirroring the episode-suite harness shape. */
+    const harness = (files: Record<string, string>, head: string | null) => ({
+      paths: { root: () => "/" },
+      workspace: {
+        list: async (dir: string) => Object.keys(files).filter((f) => f.startsWith(dir + "/")).map((f) => f.slice(dir.length + 1)),
+        readFile: async (p: string) => {
+          if (p in files) return files[p]!;
+          const { readFileSync } = await import("node:fs");
+          try {
+            return readFileSync("/" + p, "utf8");
+          } catch {
+            throw new Error("missing");
+          }
+        },
+        exists: async (p: string) => p in files,
+        writeFile: async () => {},
+      },
+      git: {
+        exec: async () => {
+          if (head === null) throw new Error("no git");
+          return head + "\n";
+        },
+      },
+    });
+    const ctx = harness({}, HEAD);
+    /* Drive the exact production pipeline the command uses: resolve, bind,
+       build, persist — then run the gate over the persisted evidence. This
+       proves command-time creation and gate-time verification compute the
+       same integrity rather than hoping two handcrafts agree. */
+    const resolution = resolveProvider();
+    expect(resolution.ok).toBe(true);
+    expect(await bindProviderIntegrity(ctx as never, resolution)).toBe(true);
+    const inputs = { query: "modal dialog" };
+    const receipt = buildReceipt({
+      operation: "search",
+      scopeRef: "src",
+      inputs,
+      status: "NO_MATCH",
+      exitCode: 0,
+      durationMs: 5,
+      stdout: "[]",
+      guideIds: [],
+      errorCode: null,
+      revision: HEAD,
+      resolution,
+    });
+    /* a real git-backed workspace harness is needed for persistence — reuse
+       the in-memory one with write capture */
+    const written: Record<string, string> = {};
+    const persistCtx = harness({}, HEAD);
+    persistCtx.workspace.writeFile = async (p: string, c: string) => { written[p] = c; };
+    persistCtx.workspace.exists = async (p: string) => p in written;
+    await persistOutputEvidence(persistCtx as never, "[]");
+    await persistReceipt(persistCtx as never, receipt);
+    /* second distinct NO_MATCH query — bounded search evidence */
+    const receipt2 = buildReceipt({
+      operation: "search",
+      scopeRef: "src",
+      inputs: { query: "responsive image" },
+      status: "NO_MATCH",
+      exitCode: 0,
+      durationMs: 5,
+      stdout: "[]",
+      guideIds: [],
+      errorCode: null,
+      revision: HEAD,
+      resolution,
+    });
+    await persistReceipt(persistCtx as never, receipt2);
+    /* rewire the gate harness over the persisted files */
+    const gateCtx = harness(written, HEAD);
+    const res = await validateScopeReceipts(gateCtx as never, "src");
+    expect(res.violations.filter((v) => v.ruleId === "MWG-GATE-06")).toHaveLength(0);
+    expect(res.status).toBe("pass");
+  });
+});
+
 describe("episode gate semantics (OBS-D-1/D-2/D-4)", () => {
   const HEAD = "1".repeat(40);
   /* OBS-B-10: gate fixtures must carry the REAL executable-bound integrity —
@@ -407,7 +490,7 @@ describe("historical receipt audit (OBS-D-5)", () => {
           const joined = args.join(" ");
           if (joined.includes("log") && joined.includes("good.json")) return COMMIT + "\n";
           if (joined.includes("log") && joined.includes("bad.json")) return COMMIT + "\n";
-          if (joined.includes("rev-parse")) return PARENT + "\n";
+          if (joined.includes("rev-list")) return COMMIT + " " + PARENT + "\n";
           throw new Error("unexpected");
         },
       },
