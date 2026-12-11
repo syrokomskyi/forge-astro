@@ -146,9 +146,22 @@ export async function bindProviderIntegrity(ctx: PluginContext, resolution: Prov
       enumFailed = true;
       return;
     }
+    /* OBS-H-4: enumeration must be bounded at the PORT — plain readdir
+       materializes an oversized listing before the entry cap can refuse,
+       exhausting memory first. Hosts without the bounded primitive cannot
+       enumerate honestly and the binding fails closed; truncation likewise. */
+    if (typeof ctx.workspace.readdirBounded !== "function") {
+      enumFailed = true;
+      return;
+    }
     let listing: { name: string; isFile: boolean; isDirectory: boolean }[];
     try {
-      listing = await ctx.workspace.readdir(dir);
+      const boundedResult = await ctx.workspace.readdirBounded(dir, MAX_ENTRIES);
+      if (boundedResult.truncated) {
+        enumFailed = true;
+        return;
+      }
+      listing = boundedResult.entries;
     } catch {
       enumFailed = true;
       return;
@@ -519,9 +532,21 @@ export async function readGuideTempFile(
     } catch {
       return null;
     }
-    const content = await ctx.workspace.readFile(rel);
-    if (Buffer.byteLength(content, "utf8") > MWG_POLICY.maxGuideFileBytes) return null;
-    return { content, digest: sha256hex(content) };
+    /* OBS-B-33: the read itself must be no-follow — lstat/readlink checks
+       close the pre-read shape, but a swap between those checks and a
+       symlink-following read still reads an outside file whose bytes would
+       persist as output evidence. Hosts without the primitive cannot read
+       honestly and fail closed. */
+    if (typeof ctx.workspace.readFileBytesNoFollow !== "function") return null;
+    let bytes: Uint8Array;
+    try {
+      bytes = await ctx.workspace.readFileBytesNoFollow(rel);
+    } catch {
+      return null;
+    }
+    if (bytes.byteLength > MWG_POLICY.maxGuideFileBytes) return null;
+    const content = Buffer.from(bytes).toString("utf8");
+    return { content, digest: sha256hex(bytes) };
   } catch {
     return null;
   }

@@ -64,7 +64,16 @@ async function hardenedEvidenceWrite(ctx: PluginContext, rel: string, content: s
   if (!(await ancestorsSymlinkFree(ctx, ancestors))) {
     throw new Error(`evidence write refused: symlinked ancestor in ${dir} — write would redirect outside the workspace`);
   }
-  await ctx.workspace.writeFile(rel, content);
+  /* OBS-B-32: persistence goes through the exclusive no-follow create —
+     writeFile follows symlinks, so an ancestor swap could redirect the write
+     and truncate an external file, and an exists-to-write race could overwrite
+     immutable evidence. Pre-existing correct files return early before this
+     point, so a fresh create is the only legitimate shape; hosts without the
+     primitive fail closed. */
+  if (typeof ctx.workspace.writeFileBytesExclusive !== "function") {
+    throw new Error(`evidence ${rel} persistence requires writeFileBytesExclusive — hosts without it cannot create evidence honestly, fail-closed`);
+  }
+  await ctx.workspace.writeFileBytesExclusive(rel, new Uint8Array(Buffer.from(content, "utf8")));
   if (!(await ancestorsSymlinkFree(ctx, ancestors))) {
     throw new Error(`evidence write anomaly: ancestor chain of ${rel} became symlinked during write — concurrent swap suspected`);
   }
@@ -79,7 +88,10 @@ async function hardenedEvidenceWrite(ctx: PluginContext, rel: string, content: s
   }
   let written: string | null = null;
   try {
-    written = await ctx.workspace.readFile(rel);
+    if (typeof ctx.workspace.readFileBytesNoFollow !== "function") {
+      throw new Error("nofollow readback unavailable");
+    }
+    written = Buffer.from(await ctx.workspace.readFileBytesNoFollow(rel)).toString("utf8");
   } catch {
     written = null;
   }

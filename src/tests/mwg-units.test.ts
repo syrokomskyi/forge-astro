@@ -23,6 +23,10 @@ const realFsFallback = {
     const { readlinkSync } = await import("node:fs");
     return readlinkSync("/" + p, "utf8") as string;
   },
+  readdirBounded: async (dir: string, maxEntries: number) => {
+    const all = await realFsFallback.readdir(dir);
+    return { entries: all.slice(0, maxEntries), truncated: all.length > maxEntries };
+  },
 };
 import { createHash } from "node:crypto";
 import { canonicalJson, MWG_POLICY } from "../mwg/types.ts";
@@ -339,7 +343,12 @@ describe("command-to-gate integrity coherence (OBS-E-11)", () => {
         },
         exists: async (p: string) => p in files,
         writeFile: async (p: string, c: string) => { files[p] = c; },
+        writeFileBytesExclusive: async (p: string, content: Uint8Array) => {
+          if (p in files) throw new Error("EEXIST — exclusive create refuses pre-existing destinations");
+          files[p] = Buffer.from(content).toString("utf8");
+        },
         readdir: async (dir: string) => realFsFallback.readdir(dir),
+        readdirBounded: async (dir: string, maxEntries: number) => realFsFallback.readdirBounded(dir, maxEntries),
         lstat: async (p: string) => {
           if (p in files) return { isSymbolicLink: false, isFile: true, isDirectory: false, size: files[p]!.length, mtimeMs: 0 };
           const prefix = p + "/";
@@ -391,9 +400,18 @@ describe("command-to-gate integrity coherence (OBS-E-11)", () => {
     const written: Record<string, string> = {};
     const persistCtx = harness({}, HEAD);
     persistCtx.workspace.writeFile = async (p: string, c: string) => { written[p] = c; };
+    /* persistence now flows through the exclusive byte write — the capture
+       override must intercept THAT channel or receipts never reach `written` */
+    persistCtx.workspace.writeFileBytesExclusive = async (p: string, b: Uint8Array) => {
+      if (p in written) throw new Error("EEXIST — exclusive create refuses pre-existing destinations");
+      written[p] = Buffer.from(b).toString("utf8");
+    };
     persistCtx.workspace.exists = async (p: string) => p in written;
     const baseRead = persistCtx.workspace.readFile.bind(persistCtx.workspace);
     persistCtx.workspace.readFile = async (p: string) => (p in written ? written[p]! : baseRead(p));
+    const baseNoFollow = persistCtx.workspace.readFileBytesNoFollow.bind(persistCtx.workspace);
+    persistCtx.workspace.readFileBytesNoFollow = async (p: string) =>
+      (p in written ? new Uint8Array(Buffer.from(written[p]!, "utf8")) : baseNoFollow(p));
     const baseLstat = persistCtx.workspace.lstat.bind(persistCtx.workspace);
     persistCtx.workspace.lstat = async (p: string) => {
       if (p in written) return { isSymbolicLink: false, isFile: true, isDirectory: false, size: written[p]!.length, mtimeMs: 0 };
@@ -477,7 +495,12 @@ describe("episode gate semantics (OBS-D-1/D-2/D-4)", () => {
         },
         exists: async (p: string) => p in files,
         writeFile: async (p: string, c: string) => { files[p] = c; },
+        writeFileBytesExclusive: async (p: string, content: Uint8Array) => {
+          if (p in files) throw new Error("EEXIST — exclusive create refuses pre-existing destinations");
+          files[p] = Buffer.from(content).toString("utf8");
+        },
         readdir: async (dir: string) => realFsFallback.readdir(dir),
+        readdirBounded: async (dir: string, maxEntries: number) => realFsFallback.readdirBounded(dir, maxEntries),
         lstat: async (p: string) => {
           if (p in files) return { isSymbolicLink: false, isFile: true, isDirectory: false, size: files[p]!.length, mtimeMs: 0 };
           const prefix = p + "/";
@@ -791,7 +814,8 @@ describe("scan command coverage honesty (OBS-C-14) and bounded-enumeration enfor
         },
         readdirBounded: opts.withBounded ? async (d: string, max: number) => {
           const all = childrenOf(d);
-          return { entries: all.slice(0, max), truncated: all.length > max };
+          if (all.length > 0) return { entries: all.slice(0, max), truncated: all.length > max };
+          return realFsFallback.readdirBounded(d, max);
         } : undefined,
         lstat: async (p: string) => {
           if (p in contents) return { isSymbolicLink: false, isFile: true, isDirectory: false };
@@ -835,6 +859,10 @@ describe("scan command coverage honesty (OBS-C-14) and bounded-enumeration enfor
         },
         writeFile: async (p: string, c: string) => { contents[p] = c; },
         writeFileBytes: async (p: string, b: Uint8Array) => { contents[p] = Buffer.from(b).toString("utf8"); },
+        writeFileBytesExclusive: async (p: string, b: Uint8Array) => {
+          if (p in contents) throw new Error("EEXIST — exclusive create refuses pre-existing destinations");
+          contents[p] = Buffer.from(b).toString("utf8");
+        },
         list: async () => [],
         exists: async () => false,
       },
@@ -1051,6 +1079,7 @@ describe("byte-level provider binding (OBS-E-16)", () => {
         readFileBytes: async () => bytes,
         readFileBytesNoFollow: async () => bytes,
         readdir: async (dir: string) => realFsFallback.readdir(dir),
+        readdirBounded: async (dir: string, maxEntries: number) => realFsFallback.readdirBounded(dir, maxEntries),
         lstat: async (p: string) => realFsFallback.lstat(p),
         readlink: async (p: string) => realFsFallback.readlink(p),
       },
@@ -1100,8 +1129,10 @@ describe("command-level scan byte digests (OBS-E-17)", () => {
           return realFsFallback.readdir(d);
         },
         readdirBounded: async (d: string, max: number) => {
-          const all = d === "src" ? [{ name: "a.ts", isFile: true, isDirectory: false }] : [];
-          return { entries: all.slice(0, max), truncated: all.length > max };
+          if (d === "src") {
+            return { entries: [{ name: "a.ts", isFile: true, isDirectory: false }], truncated: false };
+          }
+          return realFsFallback.readdirBounded(d, max);
         },
         lstat: async (p: string) => {
           if (p in written || writtenBytes.has(p)) return { isSymbolicLink: false, isFile: true, isDirectory: false };
@@ -1146,6 +1177,11 @@ describe("command-level scan byte digests (OBS-E-17)", () => {
         },
         writeFile: async (p: string, c: string) => { written[p] = c; },
         writeFileBytes: async (p: string, b: Uint8Array) => { writtenBytes.set(p, new Uint8Array(b)); },
+        writeFileBytesExclusive: async (p: string, b: Uint8Array) => {
+          if (writtenBytes.has(p) || p in written) throw new Error("EEXIST — exclusive create refuses pre-existing destinations");
+          writtenBytes.set(p, new Uint8Array(b));
+          written[p] = Buffer.from(b).toString("utf8");
+        },
         list: async () => [],
         exists: async () => false,
       },
@@ -1197,6 +1233,10 @@ describe("round-16 regression: OBS-A-27 evidence re-digest verification", () => 
           throw new Error("missing");
         },
         writeFile: async (p: string, c: string) => { files[p] = c; },
+        writeFileBytesExclusive: async (p: string, content: Uint8Array) => {
+          if (p in files) throw new Error("EEXIST — exclusive create refuses pre-existing destinations");
+          files[p] = Buffer.from(content).toString("utf8");
+        },
       },
     };
     await expect(persistOutputEvidence(ctx as never, output)).rejects.toThrow(/re-digest/);
@@ -1228,6 +1268,16 @@ describe("round-18 regression: OBS-A-28 symlinked runtime asset binding", () => 
           }
           return entries;
         },
+        readdirBounded: async (dir: string, maxEntries: number) => {
+          const { readdirSync } = await import("node:fs");
+          const entries = readdirSync("/" + dir, { withFileTypes: true }).map((d) => ({
+            name: d.name, isFile: d.isFile(), isDirectory: d.isDirectory(),
+          }));
+          if (linkTarget !== null && dir.endsWith("modern-web-guidance/skills")) {
+            entries.push({ name: "planted-link", isFile: false, isDirectory: false });
+          }
+          return { entries: entries.slice(0, maxEntries), truncated: entries.length > maxEntries };
+        },
         lstat: async (p: string) => {
           if (p.endsWith("planted-link")) {
             return { isSymbolicLink: true, isFile: false, isDirectory: false, size: 0, mtimeMs: 0 };
@@ -1258,3 +1308,63 @@ describe("round-18 regression: OBS-A-28 symlinked runtime asset binding", () => 
     expect(resC.integrity).toBe(resD.integrity);
   });
 });
+
+describe("round-20 regressions: honest gate reads and expansion classification", () => {
+  it("expansion records unclassifiable descendants as refused, never silently omits them (OBS-A-31)", async () => {
+    const { expandScopeEntries } = await import("../mwg/scan.ts");
+    /* io whose lstat fails for one enumerated descendant — simulating a
+       vanishing/unreadable entry between enumeration and classification */
+    const io = {
+      readdir: async () => [],
+      readdirBounded: async (dir: string, _max: number) => {
+        if (dir === "src") {
+          return {
+            entries: [
+              { name: "a.astro", isFile: true, isDirectory: false },
+              { name: "vanishing.ts", isFile: true, isDirectory: false },
+            ],
+            truncated: false,
+          };
+        }
+        return { entries: [], truncated: false };
+      },
+      lstat: async (p: string) => {
+        if (p === "src/vanishing.ts") throw new Error("ENOENT — vanished mid-expansion");
+        if (p === "src" ) return { isSymbolicLink: false, isFile: false, isDirectory: true };
+        return { isSymbolicLink: false, isFile: true, isDirectory: false };
+      },
+      readlink: async () => { throw new Error("not a link"); },
+    };
+    const out = await expandScopeEntries(["src"], io as never);
+    expect(out.refused.some((r) => r.path === "src/vanishing.ts" && r.reason.includes("unclassifiable"))).toBe(true);
+    expect(out.files).toContain("src/a.astro");
+  });
+
+  it("the gate fails closed when the host lacks readFileBytesNoFollow (OBS-B-31)", async () => {
+    const { validateScopeReceipts } = await import("../mwg/receipt.ts");
+    const HEAD = "3".repeat(40);
+    const files: Record<string, string> = {
+      "docs/guidance/receipts/x.json": "{}",
+    };
+    const h = {
+      paths: { root: () => "/" },
+      workspace: {
+        list: async (dir: string) => Object.keys(files).filter((f) => f.startsWith(dir + "/")).map((f) => f.slice(dir.length + 1)),
+        readFile: async (p: string) => files[p] ?? (() => { throw new Error("missing"); })(),
+        readFileBytes: async (p: string) => new Uint8Array(Buffer.from(files[p] ?? "", "utf8")),
+        exists: async (p: string) => p in files,
+        writeFile: async (p: string, c: string) => { files[p] = c; },
+        lstat: async () => ({ isSymbolicLink: false, isFile: false, isDirectory: true, size: 0, mtimeMs: 0 }),
+        readlink: async () => { throw new Error("not a link"); },
+        readdir: async (dir: string) => realFsFallback.readdir(dir),
+        readdirBounded: async (dir: string, maxEntries: number) => realFsFallback.readdirBounded(dir, maxEntries),
+      },
+      git: { exec: async () => HEAD + "\n" },
+      env: { get: () => undefined },
+    };
+    const res = await validateScopeReceipts(h as never, "src");
+    /* no primitive → every receipt read is an honesty failure, never a pass */
+    expect(res.status).toBe("fail");
+  });
+});
+

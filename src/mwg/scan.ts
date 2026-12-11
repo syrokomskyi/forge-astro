@@ -233,7 +233,13 @@ export async function expandScopeEntries(
       } catch {
         st = null;
       }
-      if (st === null) continue;
+      /* OBS-A-31: an unclassifiable enumerated descendant is REFUSED coverage,
+         never silently omitted — silent omission lets a vanished or unreadable
+         entry disappear from the scan while coverage still reports success. */
+      if (st === null) {
+        refused.push({ path: rel, reason: "unclassifiable entry — lstat failed during expansion" });
+        continue;
+      }
       if (st.isSymbolicLink) {
         refused.push({ path: rel, reason: "symlink — scan scope follows no links" });
         continue;

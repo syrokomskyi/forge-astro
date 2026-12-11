@@ -25,12 +25,16 @@ export interface MwgReceipt {
   schema: "forge-astro:mwg-receipt/v1";
   operation: MwgOperation;
   providerVersion: string;
-  /** Composite pin evidence (OBS-C-15): sha256 over canonical JSON of
-     {pkg: sha256-of-canonical-package.json, executables: {name: sha256-of-bytes}}
+  /** Composite pin evidence (OBS-C-15, extended OBS-A-28 round-18): sha256 over
+     canonical JSON of {pkg: sha256-of-canonical-package.json, executables:
+     {name: sha256-of-bytes}, assets: {path: sha256-of-bytes-or-symlink-target}}
      — bound at receipt-creation time through the workspace port by
-     bindProviderIntegrity, covering the bin AND its sibling executables.
-     The gate re-derives the same composite; a package.json-only digest is
-     never valid evidence. */
+     bindProviderIntegrity, covering the COMPLETE installed package tree:
+     package.json, every executable, every runtime asset (guides/indices/skill
+     content), and symlink targets. Enumeration must be complete and bounded —
+     an unbounded host primitive, truncation, or an unclassifiable entry
+     (socket/fifo/device) fails the binding closed; a partial digest is never
+     valid evidence. The gate re-derives the same composite. */
   providerIntegrity: string;
   /** sha256 of canonical JSON of the policy inputs (pin, timeouts, caps). */
   policyDigest: string;

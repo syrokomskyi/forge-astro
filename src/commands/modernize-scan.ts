@@ -187,11 +187,13 @@ export const command: CommandModule = {
            with the unique unpredictable directory, per-write ancestor
            revalidation, and post-write digest verification, the remaining
            escape surface is the documented ancestor-swap microsecond window. */
-        if (typeof ctx.workspace.writeFileBytesExclusive === "function") {
-          await ctx.workspace.writeFileBytesExclusive(staged, fileBytes.get(original)!);
-        } else {
-          await ctx.workspace.writeFileBytes(staged, fileBytes.get(original)!);
+        /* OBS-B-35: the exclusive write is REQUIRED — a writeFileBytes
+           fallback follows symlinks and can overwrite an external target,
+           silently degrading the whole staging discipline. */
+        if (typeof ctx.workspace.writeFileBytesExclusive !== "function") {
+          throw new Error("exclusive write primitive unavailable");
         }
+        await ctx.workspace.writeFileBytesExclusive(staged, fileBytes.get(original)!);
       } catch {
         stagingFailed = true;
         break;

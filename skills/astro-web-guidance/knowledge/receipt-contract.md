@@ -3,10 +3,13 @@
 Every provider invocation persists an immutable receipt at
 `docs/guidance/receipts/<content-hash>.json` — committed evidence, written
 once, never edited. Fields: operation, providerVersion, providerIntegrity
-(sha256 over the canonical package.json digest plus the digests of every
-executable the pin spawns — modern-web.mjs, search.mjs, legacy-scan.mjs —
-read through the workspace port; installs whose bytes are unreadable fail
-closed), policyDigest, inputDigest
+(sha256 over a canonical composite binding the COMPLETE installed package
+tree: the canonical package.json digest, the digests of every executable the
+pin spawns — modern-web.mjs, search.mjs, legacy-scan.mjs — and the digests of
+every runtime asset (guides, indices, skill content) with symlink entries
+bound by their targets — all read through the workspace port with bounded
+enumeration; unreadable bytes, truncated enumeration, or unclassifiable
+entries fail closed), policyDigest, inputDigest
 (canonical JSON of operation inputs), scopeRef, status, exitCode-or-null,
 durationMs, outputDigest (sha256 of exact output bytes), guideIds, errorCode.
 

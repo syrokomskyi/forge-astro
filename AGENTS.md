@@ -30,7 +30,7 @@ This is a **package** workspace. Expose stable typed APIs. Do not import from ap
 | `build`     | `tsc -p tsconfig.build.json`    |
 | `typecheck` | `tsc -p tsconfig.json --noEmit` |
 | `lint`      | `pnpm exec eslint "src/**/*.ts"` |
-| `test`      | `vitest run`                     |
+| `test`      | `pnpm run build && vitest run`   |
 
 See the root `AGENTS.md` for project-wide rules, skills, and capabilities.
 <!-- forge:custom -->
