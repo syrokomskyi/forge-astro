@@ -36,7 +36,10 @@ const SECRET_LABEL_VALUE = new RegExp("(?:api[\\s_-]?key|secret(?:[\\s_-]access[
    of these labels is a credential value, not prose. Only the generic technical
    word "token" keeps the OBS-B-39 exemption ("token interoperability patterns"
    is legitimate language); nobody needs "secret <16+lowercase>" as a capability
-   phrase, and the cost of refusal is a reworded query. */
+   phrase, and the cost of refusal is a reworded query.
+   OBS-B-58 final-round-4: the token-label carve-out is a documented RFC
+   threat-model residual (amendment item 5) — the shapes are inseparable,
+   not merely unpinned. */
 /* OBS-B-48 round-28: the value may follow the label through a short separator
    phrase ("is"/"are") or assignment syntax, not only bare whitespace —
    "password is correcthorsebatterystaple" is as credential-shaped as the bare
