@@ -109,15 +109,35 @@ export const command: CommandModule = {
     }
     const fileBytes = new Map<string, Uint8Array>();
     let contentReadable = true;
+    /* OBS-A-37 final-round-4: byte caps BEFORE retention — the read loop
+       runs before the provider timeout starts, so unbounded buffers can
+       exhaust memory ahead of any timeout. Per-file and aggregate caps
+       fail closed; authored sources are small by nature. */
+    const SCAN_FILE_BYTES_CAP = 1024 * 1024;
+    const SCAN_AGGREGATE_BYTES_CAP = 20 * 1024 * 1024;
+    let aggregateBytes = 0;
+    let bytesCapped: string | null = null;
     for (const f of expansion.files) {
       try {
         const bytes = await ctx.workspace.readFileBytesNoFollow(f);
+        if (bytes.length > SCAN_FILE_BYTES_CAP) {
+          bytesCapped = `${f} exceeds per-file cap (${bytes.length} > ${SCAN_FILE_BYTES_CAP})`;
+          break;
+        }
+        aggregateBytes += bytes.length;
+        if (aggregateBytes > SCAN_AGGREGATE_BYTES_CAP) {
+          bytesCapped = `aggregate scan bytes exceed cap (${aggregateBytes} > ${SCAN_AGGREGATE_BYTES_CAP})`;
+          break;
+        }
         fileBytes.set(f, bytes);
         fileDigestsBefore[f] = digestOf(bytes);
       } catch {
         contentReadable = false;
         break;
       }
+    }
+    if (bytesCapped !== null) {
+      return { status: "fail" as const, violations: [{ ruleId: "MWG-SCOPE-13", message: `scan input byte cap exceeded: ${bytesCapped} — unbounded buffers never accumulate ahead of the provider timeout, fail-closed`, severity: "blocking" as const }] };
     }
     if (!contentReadable) {
       return { status: "fail" as const, violations: [{ ruleId: "MWG-SCOPE-05", message: "expanded scan files unreadable as stable regular files through the nofollow port — content binding impossible, fail-closed", severity: "blocking" as const }] };
@@ -177,6 +197,26 @@ export const command: CommandModule = {
       }
       return true;
     };
+    /* OBS-B-56 final-round-4: every scan removes ONLY its own invocation
+       staging directory in a finally path — success and failure alike.
+       Removal is refused when any chain component is symlinked or missing:
+       recursing through a swapped symlink could delete outside bytes, so
+       leaving artifacts is the safer failure mode. Best-effort hygiene —
+       cleanup failure never masks the scan outcome. */
+    const cleanupStage = async (): Promise<void> => {
+      try {
+        for (const rel of [".forge", ".forge/tmp", ".forge/tmp/mwg", ".forge/tmp/mwg/scan-stage", STAGE_DIR]) {
+          const st = await ctx.workspace.lstat(rel);
+          if (st.isSymbolicLink || !st.isDirectory) return;
+        }
+        if (typeof ctx.workspace.rm === "function") await ctx.workspace.rm(STAGE_DIR, { recursive: true });
+      } catch {
+        /* absent chain or port refusal — nothing safe to remove */
+      }
+    };
+    let spawned: Awaited<ReturnType<typeof spawnProvider>> | null = null;
+    let revisionBefore: string | null = null;
+    try {
     for (let i = 0; i < expansion.files.length; i++) {
       const original = expansion.files[i]!;
       const staged = `${STAGE_DIR}/${i}${extOf(original)}`;
@@ -240,13 +280,30 @@ export const command: CommandModule = {
     /* OBS-D-6: episode binding captured before AND after — a concurrent
        commit mid-operation straddles two episodes and cannot produce
        SUCCESS evidence for either. */
-    let revisionBefore: string | null = null;
     try {
       revisionBefore = (await ctx.git.exec(["rev-parse", "HEAD"])).trim() || null;
     } catch {
       revisionBefore = null;
     }
-    const spawned = await spawnProvider(ctx, resolution.binPath, ["legacy-scan", ...stagedFiles, "--json"], MWG_POLICY.timeoutMs["legacy-scan"]);
+    spawned = await spawnProvider(ctx, resolution.binPath, ["legacy-scan", ...stagedFiles, "--json"], MWG_POLICY.timeoutMs["legacy-scan"]);
+    /* OBS-B-57 final-round-4: staged bytes re-verified AFTER the provider
+       run — a concurrent writer mutating staged copies mid-scan means the
+       provider scanned bytes other than the receipt-bound digests record.
+       Any mismatch or unreadability is MWG-SCOPE-12, fail-closed. */
+    for (const staged of stagedFiles) {
+      const original = stagedToOriginal.get(staged)!;
+      try {
+        const afterBytes = await ctx.workspace.readFileBytesNoFollow(staged);
+        if (digestOf(afterBytes) !== fileDigestsBefore[original]) {
+          return { status: "fail" as const, violations: [{ ruleId: "MWG-SCOPE-12", message: `staged input mutated during provider execution — scanned bytes diverge from receipt-bound digests, fail-closed`, severity: "blocking" as const }] };
+        }
+      } catch {
+        return { status: "fail" as const, violations: [{ ruleId: "MWG-SCOPE-12", message: `staged input unverifiable after provider execution — fail-closed`, severity: "blocking" as const }] };
+      }
+    }
+    } finally {
+      await cleanupStage();
+    }
     const report = spawned.overlimit ? null : parseScanOutput(spawned.stdout);
     const status = spawned.refused ? "POLICY_DENIED" : spawned.timedOut ? "TIMEOUT" : spawned.overlimit || spawned.lossyDecode ? "INVALID_OUTPUT" : report === null ? "INVALID_OUTPUT" : "SUCCESS";
     /* Revision binding for candidate keys: the workspace revision is evidence
