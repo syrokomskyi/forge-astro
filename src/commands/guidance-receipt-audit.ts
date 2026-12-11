@@ -122,24 +122,30 @@ export const command: CommandModule = {
         continue;
       }
       {
-        let introBytes: string | null = null;
-        let blobFailed = false;
+        /* OBS-A-22 round-11: UTF-8-decoded STRING comparison is not byte
+           equality — distinct byte sequences can decode to the same string
+           (invalid UTF-8 collapses to U+FFFD). Byte identity is established
+           through git's own object model instead: rev-parse yields the
+           introducing blob id, hash-object digests the current worktree bytes
+           with the same conversion semantics git applies at commit time.
+           Identical object ids == byte-identical evidence as git tracks it. */
+        let blobSha: string | null = null;
+        let workSha: string | null = null;
         try {
-          introBytes = await ctx.git.exec(["show", `${introducing}:${path}`]);
+          blobSha = (await ctx.git.exec(["rev-parse", `${introducing}:${path}`])).trim() || null;
         } catch {
-          blobFailed = true;
+          blobSha = null;
         }
-        if (blobFailed) {
-          violations.push({ ruleId: "MWG-AUDIT-02", message: `blob lookup failed for ${path} at its introducing commit — immutability unverifiable`, severity: "blocking", file: path });
+        try {
+          workSha = (await ctx.git.exec(["hash-object", "--", path])).trim() || null;
+        } catch {
+          workSha = null;
+        }
+        if (blobSha === null || workSha === null) {
+          violations.push({ ruleId: "MWG-AUDIT-02", message: `object identity unresolvable for ${path} — immutability unverifiable, fail-closed`, severity: "blocking", file: path });
           continue;
         }
-        /* git-exec output may carry a trailing newline artifact depending on
-           the port; compare exact bytes after normalizing one trailing
-           newline — the receipt files are themselves newline-terminated. */
-        /* Exact byte comparison (OBS-A-22 round-10): newline normalization
-           would accept modified evidence — the blob and the worktree file
-           must be byte-identical. */
-        if (introBytes !== null && introBytes !== currentBytes) {
+        if (blobSha !== workSha) {
           violations.push({
             ruleId: "MWG-AUDIT-05",
             message: `receipt ${path} bytes differ from the blob at its introducing commit — immutable evidence was modified after introduction`,

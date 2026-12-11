@@ -26,6 +26,9 @@ export interface ProviderResolution {
   binPath: string | null;
   version: string | null;
   integrity: string | null;
+  /** Set by bindProviderIntegrity once the composite executable-byte digest
+     replaces the package.json-only digest — buildReceipt requires it. */
+  integrityBound?: boolean;
   error: string | null;
   /** sha256 of canonical package.json — the base input to full integrity binding. */
   pkgDigest?: string;
@@ -104,6 +107,10 @@ export async function bindProviderIntegrity(ctx: PluginContext, resolution: Prov
     executables[exe] = sha256hex(bytes);
   }
   resolution.integrity = sha256hex(canonicalJson({ pkg: resolution.pkgDigest, executables }));
+  /* OBS-C-15: mark the binding explicitly — buildReceipt refuses unbound
+     resolutions, so the exported receipt-creation path can never mint a
+     package.json-only digest the gate would reject. */
+  resolution.integrityBound = true;
   return true;
 }
 
@@ -416,6 +423,12 @@ export interface ReceiptInput {
 /** Build a logical receipt: digests over canonical inputs and exact output
    bytes; no wall-clock, no machine identity. */
 export function buildReceipt(input: ReceiptInput): MwgReceipt {
+  /* OBS-C-15: the public receipt-creation path must produce receipts the gate
+     accepts — the composite executable-byte integrity binding is mandatory,
+     never the package.json-only fallback digest. */
+  if (input.resolution.integrityBound !== true || typeof input.resolution.integrity !== "string") {
+    throw new Error("buildReceipt requires a bindProviderIntegrity-bound resolution — unbound integrity would mint evidence the gate rejects");
+  }
   return {
     schema: "forge-astro:mwg-receipt/v1",
     operation: input.operation,

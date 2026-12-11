@@ -34,8 +34,12 @@ const BARE_DOMAIN = /(?:^|[\s(\[{<"\'`,;:])[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[
 const EMAIL_LIKE = /[^\s@]+@[^\s@]+\.[^\s@]+/;
 /* OBS-B-17: IP host literals are URL-like — IPv4 dotted quads and IPv6
    forms never reach provider argv. */
-const IPV4_LITERAL = /(?:^|\s)(?:\d{1,3}\.){3}\d{1,3}(?=[\s,.;:!?)\]"'`]|$)/;
-const IPV6_LITERAL = /(?:^|\s)(?:\[[0-9a-f:]+\]|[0-9a-f]*(?::[0-9a-f]*){2,})(?=[\s,.;:!?)\]"'`]|$)/i;
+/* OBS-B-17 round-11: the boundary class matches BARE_DOMAIN — literals after
+   punctuation ((192.168.1.1), ,[::1]) are exactly as URL-like as after
+   whitespace; restricting to whitespace boundaries left a reachability gap. */
+const HOST_BOUNDARY = "(?:^|[\\s(\\[{<\"'`,;:])";
+const IPV4_LITERAL = new RegExp(HOST_BOUNDARY + "(?:\\d{1,3}\\.){3}\\d{1,3}(?=[\\s,.;:!?)\\]\"'`]|$)");
+const IPV6_LITERAL = new RegExp(HOST_BOUNDARY + "(?:\\[[0-9a-f:]+\\]|[0-9a-f]*(?::[0-9a-f]*){2,})(?=[\\s,.;:!?)\\]\"'`]|$)", "i");
 const URI_SCHEME = /(?:^|\s)[a-z][a-z0-9+.-]{1,20}:[^\s]/i;
 
 /** Guidance queries are generic capability phrases (2–5 words recommended).

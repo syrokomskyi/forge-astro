@@ -287,6 +287,33 @@ export async function validateScopeReceipts(ctx: PluginContext, scopeRef: string
        upstream since non-SUCCESS may legitimately carry null only when no
        output existed — but a NO_MATCH search DID produce output, so its
        digest must be present and verified). */
+    /* OBS-D-7 round-11: scan evidence staleness is CONTENT-bound, not only
+       episode-bound — HEAD can be unchanged while an uncommitted edit mutates
+       a scanned file. Recompute every recorded scan-file digest against the
+       current workspace bytes; any mismatch (or unreadability) means the scan
+       no longer describes the workspace it claims to evidence. */
+    if (s.receipt.operation === "legacy-scan") {
+      const fd = s.receipt.inputs["fileDigests"];
+      if (typeof fd === "object" && fd !== null && !Array.isArray(fd)) {
+        for (const [f, expected] of Object.entries(fd as Record<string, unknown>)) {
+          if (typeof expected !== "string") continue;
+          let current: string | null = null;
+          try {
+            current = sha256hex(await ctx.workspace.readFile(f));
+          } catch {
+            current = null;
+          }
+          if (current !== expected) {
+            violations.push({
+              ruleId: "MWG-GATE-10",
+              message: `scan receipt ${s.path}: scanned file ${f} content differs from the evidence (or is unreadable) — scan evidence is stale even with an unchanged HEAD; re-run astro.modernize.scan`,
+              severity: "blocking",
+              file: s.path,
+            });
+          }
+        }
+      }
+    }
     if (typeof s.receipt.outputDigest !== "string") {
       if (s.receipt.status === "NO_MATCH" || s.receipt.status === "SUCCESS") {
         violations.push({

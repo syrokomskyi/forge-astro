@@ -56,14 +56,18 @@ export const command: CommandModule = {
     if (decision.accepted.length === 0) {
       return { status: "fail" as const, violations: [{ ruleId: "MWG-SCOPE-02", message: `scope empty after enforcement: ${decision.refused.map((r) => `${r.path} (${r.reason})`).join("; ")}`, severity: "blocking" as const }] };
     }
+    /* OBS-H-2 round-11: fail closed on hosts without streaming bounded
+       enumeration — the unbounded fallback materialized gigantic directories
+       in memory before any budget applied. */
+    if (typeof ctx.workspace.readdirBounded !== "function") {
+      return { status: "fail" as const, violations: [{ ruleId: "MWG-SCOPE-06", message: "host workspace port lacks readdirBounded — bounded scan expansion impossible, fail-closed (requires forge >=11.3.0)", severity: "blocking" as const }] };
+    }
     /* OBS-B-1: directories never reach the provider — expand to validated
        files with per-descendant exclusion enforcement and symlink refusal. */
     const expansion = await expandScopeEntries(decision.accepted, {
       readdir: (d) => ctx.workspace.readdir(d),
       lstat: (p) => ctx.workspace.lstat(p),
-      ...(typeof ctx.workspace.readdirBounded === "function"
-        ? { readdirBounded: (d: string, maxEntries: number) => ctx.workspace.readdirBounded!(d, maxEntries) }
-        : {}),
+      readdirBounded: (d: string, maxEntries: number) => ctx.workspace.readdirBounded!(d, maxEntries),
     });
     if (expansion.files.length === 0) {
       return { status: "fail" as const, violations: [{ ruleId: "MWG-SCOPE-03", message: `scope expands to zero authored-source files: ${[...decision.refused, ...expansion.refused].map((r) => `${r.path} (${r.reason})`).join("; ") || "empty directories"}`, severity: "blocking" as const }] };
@@ -178,6 +182,10 @@ export const command: CommandModule = {
           activeRuleCount: report.activeRuleCount,
           partialCoverage: report.partialCoverage,
           refusedScope: decision.refused,
+          /* OBS-C-14: refused expansion descendants are coverage data too —
+             "refused, never silently skipped" applies to the command output,
+             not only to enforcement. */
+          refusedExpansion: expansion.refused,
         },
         note: "Candidates are advisory review items — zero candidates is not a quality pass; scanner catalog coverage is partial by design.",
       },

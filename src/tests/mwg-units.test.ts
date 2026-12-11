@@ -20,6 +20,14 @@ describe("query hygiene (C01 privacy)", () => {
   });
   it("rejects secret-shaped content", () => {
     expect(checkQueryHygiene("token: sk-abcdefghijklmnopqrstuvwxyz").ok).toBe(false);
+  });
+  it("refuses IP literals after punctuation boundaries as well as whitespace (OBS-B-17 round-11)", () => {
+    expect(checkQueryHygiene("modal dialog (192.168.1.1)").ok).toBe(false);
+    expect(checkQueryHygiene("modal dialog,[::1]").ok).toBe(false);
+    expect(checkQueryHygiene("modal dialog 192.168.1.1").ok).toBe(false);
+    expect(checkQueryHygiene("routing (::1) loopback").ok).toBe(false);
+    /* benign lookalikes: two/three-part version numbers are not IP literals */
+    expect(checkQueryHygiene("astro 4.16 migration").ok).toBe(true);
     expect(checkQueryHygiene("api_key=abc123").ok).toBe(false);
   });
   it("rejects overlong and empty queries", () => {
@@ -92,7 +100,7 @@ describe("strict output parsing (pin exits 0 on errors)", () => {
 });
 
 describe("receipt construction", () => {
-  const resolution: ProviderResolution = { ok: true, binPath: "/x", version: "1.0.4", integrity: "a".repeat(64), error: null };
+  const resolution: ProviderResolution = { ok: true, binPath: "/x", version: "1.0.4", integrity: "a".repeat(64), error: null, integrityBound: true };
   it("digests are stable for identical inputs regardless of key order", () => {
     const a = buildReceipt({ operation: "search", scopeRef: "s", inputs: { query: "q" }, status: "SUCCESS", exitCode: 0, durationMs: 5, stdout: "out", guideIds: ["g"], errorCode: null, resolution });
     const b = buildReceipt({ operation: "search", scopeRef: "s", inputs: { query: "q" }, status: "SUCCESS", exitCode: 0, durationMs: 5, stdout: "out", guideIds: ["g"], errorCode: null, resolution });
@@ -114,7 +122,7 @@ describe("receipt content validation (fail-closed)", () => {
   const good = buildReceipt({
     operation: "retrieve", scopeRef: "src/pages", inputs: { ids: ["x"] }, status: "SUCCESS",
     exitCode: 0, durationMs: 3, stdout: "body", guideIds: ["x"], errorCode: null,
-    resolution: { ok: true, binPath: "/x", version: "1.0.4", integrity: "a".repeat(64), error: null },
+    resolution: { ok: true, binPath: "/x", version: "1.0.4", integrity: "a".repeat(64), error: null, integrityBound: true },
   });
   it("a well-formed receipt validates", () => {
     const v = validateReceiptContent(JSON.stringify(good), "r.json");
@@ -395,6 +403,7 @@ describe("episode gate semantics (OBS-D-1/D-2/D-4)", () => {
       outputDigest: createHash("sha256").update("exact output").digest("hex"),
       revision: HEAD,
       exitCode: 0,
+      errorCode: null,
       ...over,
     };
     /* recompute the digests the validator re-derives */
@@ -419,6 +428,42 @@ describe("episode gate semantics (OBS-D-1/D-2/D-4)", () => {
        not a per-stale-receipt cascade */
     expect(res.violations).toHaveLength(1);
     expect(res.violations[0]?.ruleId).toBe("MWG-GATE-05");
+  });
+
+  it("rejects scan evidence when a scanned file changed without a HEAD move (OBS-D-7 round-11)", async () => {
+    const { validateScopeReceipts } = await import("../mwg/receipt.ts");
+    const scanInputs = { scope: ["src"], fileDigests: { "src/x.ts": createHash("sha256").update("original content").digest("hex") } };
+    const scanReceipt = validReceipt({
+      operation: "legacy-scan",
+      inputs: scanInputs,
+      guideIds: [],
+      status: "SUCCESS",
+    });
+    /* uncommitted edit: HEAD unchanged, bytes differ */
+    const files = {
+      "docs/guidance/receipts/scan.json": scanReceipt,
+      "src/x.ts": "edited content",
+    };
+    const res = await validateScopeReceipts(harness(files, HEAD) as never, "src");
+    expect(res.status).toBe("fail");
+    expect(res.violations.map((v) => v.ruleId)).toContain("MWG-GATE-10");
+  });
+
+  it("accepts scan evidence whose file bytes still match the recorded digests", async () => {
+    const { validateScopeReceipts } = await import("../mwg/receipt.ts");
+    const scanInputs = { scope: ["src"], fileDigests: { "src/x.ts": createHash("sha256").update("original content").digest("hex") } };
+    const scanReceipt = validReceipt({
+      operation: "legacy-scan",
+      inputs: scanInputs,
+      guideIds: [],
+      status: "SUCCESS",
+    });
+    const files = {
+      "docs/guidance/receipts/scan.json": scanReceipt,
+      "src/x.ts": "original content",
+    };
+    const res = await validateScopeReceipts(harness(files, HEAD) as never, "src");
+    expect(res.violations.map((v) => v.ruleId)).not.toContain("MWG-GATE-10");
   });
 });
 
@@ -446,6 +491,22 @@ describe("scope expansion (OBS-B-1)", () => {
         const kind = tree[p];
         if (!kind) throw new Error("missing");
         return { isSymbolicLink: kind === "link", isFile: kind === "file", isDirectory: kind === "dir" };
+      },
+      readdirBounded: async (dir: string, maxEntries: number) => {
+        const prefix = dir + "/";
+        const seen = new Set<string>();
+        const out: { name: string; isFile: boolean; isDirectory: boolean }[] = [];
+        for (const p of Object.keys(tree)) {
+          if (!p.startsWith(prefix)) continue;
+          const rest = p.slice(prefix.length);
+          const seg = rest.split("/")[0]!;
+          if (seen.has(seg)) continue;
+          seen.add(seg);
+          const childPath = prefix + seg;
+          const kind = tree[childPath] ?? "dir";
+          out.push({ name: seg, isFile: kind === "file", isDirectory: kind === "dir" });
+        }
+        return { entries: out.slice(0, maxEntries), truncated: out.length > maxEntries };
       },
     };
   }
@@ -495,8 +556,17 @@ describe("historical receipt audit (OBS-D-5)", () => {
           if (joined.includes("log") && joined.includes("good.json")) return COMMIT + "\n";
           if (joined.includes("log") && joined.includes("bad.json")) return COMMIT + "\n";
           if (joined.includes("rev-list")) return COMMIT + " " + PARENT + "\n";
-          if (joined.includes("show") && joined.includes("good.json")) return files["docs/guidance/receipts/good.json"] ?? "";
-          if (joined.includes("show") && joined.includes("bad.json")) return files["docs/guidance/receipts/bad.json"] ?? "";
+          /* OBS-A-22 round-11: object-identity model — blob digests are
+             content digests of the introducing bytes, worktree digests of the
+             current bytes; equal content yields equal ids exactly as git. */
+          if (args[0] === "rev-parse") {
+            const p = args[1]?.split(":")[1] ?? "";
+            return createHash("sha256").update(files[p] ?? "").digest("hex") + "\n";
+          }
+          if (args[0] === "hash-object") {
+            const p = args[args.length - 1] ?? "";
+            return createHash("sha256").update(files[p] ?? "").digest("hex") + "\n";
+          }
           throw new Error("unexpected");
         },
       },
@@ -525,5 +595,121 @@ describe("strict retrieve guide contract through the production validator (OBS-A
     expect(r.missingIds).toEqual([]);
     const partial = validateRetrieveOutput(valid, ["dialog", "missingone"]);
     expect(partial.missingIds).toEqual(["missingone"]);
+  });
+});
+
+describe("scan command coverage honesty (OBS-C-14) and bounded-enumeration enforcement (OBS-H-2)", () => {
+  const HEAD = "3".repeat(40);
+  function scanHarness(tree: Record<string, "file" | "dir" | "link">, contents: Record<string, string>, opts: { withBounded: boolean }) {
+    const childrenOf = (dir: string) => {
+      const prefix = dir + "/";
+      const seen = new Set<string>();
+      const out: { name: string; isFile: boolean; isDirectory: boolean }[] = [];
+      for (const p of Object.keys(tree)) {
+        if (!p.startsWith(prefix)) continue;
+        const rest = p.slice(prefix.length);
+        if (rest.includes("/")) continue;
+        if (seen.has(rest)) continue;
+        seen.add(rest);
+        const kind = tree[prefix + rest] ?? "dir";
+        out.push({ name: rest, isFile: kind === "file", isDirectory: kind === "dir" });
+      }
+      return out;
+    };
+    const scanJson = JSON.stringify({
+      targets: ["src/a.astro"], totalFindings: 0, guides: [],
+      activeRuleCount: 0, scannedFileCount: 1, activeGuideCount: 0,
+    });
+    const ctx: Record<string, unknown> = {
+      paths: { root: () => "/" },
+      workspace: {
+        readdir: async (d: string) => childrenOf(d),
+        readdirBounded: opts.withBounded ? async (d: string, max: number) => {
+          const all = childrenOf(d);
+          return { entries: all.slice(0, max), truncated: all.length > max };
+        } : undefined,
+        lstat: async (p: string) => {
+          const kind = tree[p];
+          if (!kind) throw new Error("missing");
+          return { isSymbolicLink: kind === "link", isFile: kind === "file", isDirectory: kind === "dir" };
+        },
+        readFile: async (p: string) => {
+          if (p in contents) return contents[p]!;
+          const { readFileSync } = await import("node:fs");
+          try {
+            return readFileSync("/" + p, "utf8");
+          } catch {
+            throw new Error("missing");
+          }
+        },
+        writeFile: async () => {},
+        list: async () => [],
+        exists: async () => false,
+      },
+      git: { exec: async () => HEAD + "\n" },
+      env: { get: () => undefined },
+      process: {
+        spawn: async () => ({ stdout: scanJson, stderr: "", exitCode: 0, timedOut: false }),
+      },
+    };
+    return ctx;
+  }
+  const tree = { src: "dir" as const, "src/a.astro": "file" as const, "src/evil": "link" as const };
+  const contents = { "src/a.astro": "---\n---\n<html />" };
+
+  it("fails closed with MWG-SCOPE-06 when the host lacks readdirBounded (OBS-H-2 round-11)", async () => {
+    const scan = (await import("../commands/modernize-scan.ts")).default;
+    const ctx = scanHarness(tree, contents, { withBounded: false });
+    (ctx.workspace as Record<string, unknown>)["readdirBounded"] = undefined;
+    const res = await scan.run(ctx as never, { scope: "src" });
+    expect(res.status).toBe("fail");
+    expect((res.violations ?? []).map((v) => v.ruleId)).toContain("MWG-SCOPE-06");
+  });
+
+  it("successful scan coverage reports refused expansion descendants (OBS-C-14)", async () => {
+    const scan = (await import("../commands/modernize-scan.ts")).default;
+    const ctx = scanHarness(tree, contents, { withBounded: true });
+    const res = await scan.run(ctx as never, { scope: "src" });
+    expect(res.status).toBe("pass");
+    const data = res.data as { coverage: { refusedExpansion: Array<{ path: string; reason: string }> } };
+    expect(Array.isArray(data.coverage.refusedExpansion)).toBe(true);
+    expect(data.coverage.refusedExpansion.some((r) => r.path === "src/evil" && r.reason.includes("symlink"))).toBe(true);
+  });
+});
+
+describe("audit byte-identity through git objects (OBS-A-22 round-11)", () => {
+  it("distinct bytes decoding to the same string are caught by object identity, never missed by lossy string equality", async () => {
+    const audit = (await import("../commands/guidance-receipt-audit.ts")).default;
+    const COMMIT = "a".repeat(40);
+    const PARENT = "b".repeat(40);
+    /* valid U+FFFD bytes (EF BF BD) at introduction vs an invalid UTF-8
+       sequence in the worktree — BOTH decode to the same JS string, so a
+       decoded-string comparison passes while the bytes differ. */
+    const head = Buffer.from(`{"revision":"${PARENT}","pad":"`, "utf8");
+    const tail = Buffer.from(`"}`, "utf8");
+    const introBytes = Buffer.concat([head, Buffer.from([0xef, 0xbf, 0xbd, 0xef, 0xbf, 0xbd]), tail]);
+    const workBytes = Buffer.concat([head, Buffer.from([0xff, 0xfe]), tail]);
+    expect(workBytes.toString("utf8")).toBe(introBytes.toString("utf8")); // the lossy-equality precondition
+    const digest = (b: Buffer) => createHash("sha256").update(b).digest("hex");
+    const workDecoded = workBytes.toString("utf8");
+    const harnessCtx = {
+      workspace: {
+        list: async () => ["r.json"],
+        readFile: async () => workDecoded,
+      },
+      git: {
+        exec: async (args: string[]) => {
+          const joined = args.join(" ");
+          if (args[0] === "log") return COMMIT + "\n";
+          if (joined.includes("rev-list")) return COMMIT + " " + PARENT + "\n";
+          if (args[0] === "rev-parse") return digest(introBytes) + "\n";
+          if (args[0] === "hash-object") return digest(workBytes) + "\n";
+          throw new Error("unexpected: " + joined);
+        },
+      },
+    };
+    const res = await audit.run(harnessCtx as never, {});
+    expect(res.status).toBe("fail");
+    expect((res.violations ?? []).map((v) => v.ruleId)).toContain("MWG-AUDIT-05");
   });
 });

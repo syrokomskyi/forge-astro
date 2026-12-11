@@ -156,6 +156,12 @@ describe("packed artifact executes in a clean consumer install", () => {
     rmSync(hostScratch, { recursive: true, force: true });
     mkdirSync(hostScratch, { recursive: true });
     const forgePkgDir = join(__dirname, "..", "..", "..", "forge");
+    /* OBS-E-14: certification must not stamp a STALE core dist — build forge
+       core from the reviewed checkout first, then prove the copied dist
+       carries the current SDK surface before running the consumer lifecycle. */
+    execFileSync("pnpm", ["run", "build"], { cwd: forgePkgDir, timeout: 240000, stdio: "pipe" });
+    const stampedCtx = readFileSync(join(forgePkgDir, "dist", "src", "sdk", "context.js"), "utf8");
+    expect(stampedCtx.includes("readdirBounded"), "freshly built forge core dist lacks readdirBounded — certification would not exercise the reviewed SDK").toBe(true);
     /* The forge package reads runtime resources (skills, scaffold templates)
        relative to its package root — the stamped host copies every top-level
        entry except node_modules (symlinked — upward resolution must find the
@@ -171,6 +177,7 @@ describe("packed artifact executes in a clean consumer install", () => {
     writeFileSync(join(hostScratch, "package.json"), JSON.stringify(pkgJson, null, 2));
     const forgeCli = join(hostScratch, "dist", "bin", "cli.js");
     expect(existsSync(forgeCli), "integrated forge CLI not built").toBe(true);
+    expect(readFileSync(join(hostScratch, "dist", "src", "sdk", "context.js"), "utf8").includes("readdirBounded"), "stamped host copy lacks the current SDK implementation").toBe(true);
     const runForge = (args: string[]): { stdout: string; exitCode: number } => {
       try {
         const stdout = execFileSync(process.execPath, [forgeCli, ...args], { cwd: consumer, encoding: "utf8", timeout: 120000 });

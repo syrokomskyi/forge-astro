@@ -154,9 +154,10 @@ export async function expandScopeEntries(
   io: {
     readdir: (dir: string) => Promise<{ name: string; isFile: boolean; isDirectory: boolean }[]>;
     lstat: (p: string) => Promise<{ isSymbolicLink: boolean; isFile: boolean; isDirectory: boolean }>;
-    /** OBS-H-2 round-10: streaming bounded enumeration when the host supports
-       it — a gigantic directory never materializes unbounded anywhere. */
-    readdirBounded?: (dir: string, maxEntries: number) => Promise<{ entries: { name: string; isFile: boolean; isDirectory: boolean }[]; truncated: boolean }>;
+    /** OBS-H-2 round-11: bounded streaming enumeration is REQUIRED — the
+       unbounded-readdir fallback materialized gigantic directories before the
+       budget applied. Hosts without the port fail closed at the command. */
+    readdirBounded: (dir: string, maxEntries: number) => Promise<{ entries: { name: string; isFile: boolean; isDirectory: boolean }[]; truncated: boolean }>;
   },
   cap: number = SCAN_EXPANSION_CAP,
 ): Promise<ExpandedScope> {
@@ -178,13 +179,9 @@ export async function expandScopeEntries(
     }
     let items: { name: string; isFile: boolean; isDirectory: boolean }[] = [];
     try {
-      if (typeof io.readdirBounded === "function") {
-        const page = await io.readdirBounded(dir, preBudgetLeft);
-        items = page.entries;
-        if (page.truncated) truncated = true;
-      } else {
-        items = await io.readdir(dir);
-      }
+      const page = await io.readdirBounded(dir, preBudgetLeft);
+      items = page.entries;
+      if (page.truncated) truncated = true;
     } catch {
       refused.push({ path: dir, reason: "unreadable directory" });
       return;

@@ -1,4 +1,4 @@
-export { resolveProvider, spawnProvider, parseSearchOutput, parseScanOutput, buildReceipt, readGuideTempFile } from "./mwg/provider.ts";
+export { resolveProvider, spawnProvider, parseSearchOutput, parseScanOutput, buildReceipt, bindProviderIntegrity, readGuideTempFile } from "./mwg/provider.ts";
 export { checkQueryHygiene, parseMwgrc, MWGRC_TELEMETRY_OFF } from "./mwg/privacy.ts";
 export { persistReceipt, validateReceiptContent, validateScopeReceipts, receiptFileName, RECEIPT_DIR } from "./mwg/receipt.ts";
 export { classifyScope, normalizeCandidates, candidateKey } from "./mwg/scan.ts";
