@@ -584,7 +584,7 @@ describe("episode gate semantics (OBS-D-1/D-2/D-4)", () => {
     };
     const h = harness(files, HEAD);
     /* decoded string is the same "a�" but the bytes differ (invalid sequence) */
-    h.workspace.readFileBytes = async (p: string) => {
+    h.workspace.readFileBytesNoFollow = async (p: string) => {
       if (p === "src/x.ts") return new Uint8Array([0x61, 0xff]);
       if (p in files) return new Uint8Array(Buffer.from(files[p]!, "utf8"));
       const { readFileSync } = await import("node:fs");
@@ -1180,6 +1180,21 @@ describe("round-16 regression: OBS-A-27 evidence re-digest verification", () => 
         readFile: async (p: string) => {
           if (!(p in files)) throw new Error("missing");
           return files[p]!;
+        },
+        readFileBytesNoFollow: async (p: string) => {
+          if (!(p in files)) throw new Error("missing");
+          return new Uint8Array(Buffer.from(files[p]!, "utf8"));
+        },
+        lstat: async (p: string) => {
+          if (p in files) return { isSymbolicLink: false, isFile: true, isDirectory: false };
+          const prefix = p + "/";
+          if (Object.keys(files).some((k) => k.startsWith(prefix))) {
+            return { isSymbolicLink: false, isFile: false, isDirectory: true };
+          }
+          if (p === "docs" || p === "docs/guidance" || p.startsWith("docs/guidance/")) {
+            return { isSymbolicLink: false, isFile: false, isDirectory: true };
+          }
+          throw new Error("missing");
         },
         writeFile: async (p: string, c: string) => { files[p] = c; },
       },

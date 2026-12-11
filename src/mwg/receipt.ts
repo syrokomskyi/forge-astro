@@ -109,13 +109,12 @@ export async function persistOutputEvidence(ctx: PluginContext, output: string):
     if (!(await ancestorsSymlinkFree(ctx, ancestors))) {
       throw new Error(`evidence ${rel} ancestor chain carries a symlink — acceptance would bind redirected bytes, refusing`);
     }
+    if (typeof ctx.workspace.readFileBytesNoFollow !== "function") {
+      throw new Error(`evidence ${rel} acceptance requires readFileBytesNoFollow — hosts without it cannot bind acceptance to the workspace file, fail-closed`);
+    }
     let existing: string | null = null;
     try {
-      if (typeof ctx.workspace.readFileBytesNoFollow === "function") {
-        existing = Buffer.from(await ctx.workspace.readFileBytesNoFollow(rel)).toString("utf8");
-      } else {
-        existing = await ctx.workspace.readFile(rel);
-      }
+      existing = Buffer.from(await ctx.workspace.readFileBytesNoFollow(rel)).toString("utf8");
     } catch {
       existing = null;
     }
@@ -143,13 +142,12 @@ export async function persistReceipt(ctx: PluginContext, receipt: MwgReceipt): P
     if (!(await ancestorsSymlinkFree(ctx, ancestors))) {
       throw new Error(`receipt ${rel} ancestor chain carries a symlink — acceptance would bind redirected bytes, refusing`);
     }
+    if (typeof ctx.workspace.readFileBytesNoFollow !== "function") {
+      throw new Error(`receipt ${rel} acceptance requires readFileBytesNoFollow — hosts without it cannot bind acceptance to the workspace file, fail-closed`);
+    }
     let existing: string | null = null;
     try {
-      if (typeof ctx.workspace.readFileBytesNoFollow === "function") {
-        existing = Buffer.from(await ctx.workspace.readFileBytesNoFollow(rel)).toString("utf8");
-      } else {
-        existing = await ctx.workspace.readFile(rel);
-      }
+      existing = Buffer.from(await ctx.workspace.readFileBytesNoFollow(rel)).toString("utf8");
     } catch {
       existing = null;
     }
@@ -291,6 +289,44 @@ export interface ScopeValidationResult {
    receipt is structurally valid, answers the same scope, is SUCCESS with
    retrieved guideIds — or NO_MATCH with bounded-search evidence documented.
    Anything else fails closed. */
+/* OBS-B-31: the live gate's verification direction must be as honest as the
+   persistence direction — a symlinked receipt or evidence path feeding
+   external bytes through symlink-following reads would validate as current
+   workspace evidence. Every gate read therefore validates the path's
+   ancestors symlink-free and reads through the no-follow primitive; hosts
+   lacking it cannot verify honestly and the gate fails closed. Returns null
+   when the file is simply absent/unreadable — callers classify. Throws only
+   on honesty violations (symlinked ancestors, missing primitive). */
+async function readGateHonest(ctx: PluginContext, rel: string): Promise<string | null> {
+  if (typeof ctx.workspace.readFileBytesNoFollow !== "function") {
+    throw new Error("gate verification requires readFileBytesNoFollow — hosts without it cannot bind evidence reads to workspace files, fail-closed");
+  }
+  const dir = rel.split("/").slice(0, -1).join("/");
+  const ancestors: string[] = [];
+  const segs = dir.split("/");
+  for (let i = 1; i <= segs.length; i++) ancestors.push(segs.slice(0, i).join("/"));
+  if (!(await ancestorsSymlinkFree(ctx, ancestors))) {
+    throw new Error(`gate read refused: ${rel} ancestor chain carries a symlink — verification would bind redirected bytes`);
+  }
+  try {
+    return Buffer.from(await ctx.workspace.readFileBytesNoFollow(rel)).toString("utf8");
+  } catch {
+    return null;
+  }
+}
+
+/* Byte-exact variant for digest reverification of scan inputs (OBS-D-7/D-8). */
+async function readGateHonestBytes(ctx: PluginContext, rel: string): Promise<Uint8Array | null> {
+  if (typeof ctx.workspace.readFileBytesNoFollow !== "function") {
+    throw new Error("gate verification requires readFileBytesNoFollow — hosts without it cannot bind evidence reads to workspace files, fail-closed");
+  }
+  try {
+    return await ctx.workspace.readFileBytesNoFollow(rel);
+  } catch {
+    return null;
+  }
+}
+
 export async function validateScopeReceipts(ctx: PluginContext, scopeRef: string): Promise<ScopeValidationResult> {
   const violations: ScopeValidationResult["violations"] = [];
   /* OBS-A-14/D-1: revision resolution comes FIRST — an unverifiable workspace
@@ -345,10 +381,14 @@ export async function validateScopeReceipts(ctx: PluginContext, scopeRef: string
   let anyScoped = false;
   for (const entry of entries.filter((e) => e.endsWith(".json"))) {
     const path = `${RECEIPT_DIR}/${entry}`;
-    let content = "";
+    let content: string | null = null;
     try {
-      content = await ctx.workspace.readFile(path);
-    } catch {
+      content = await readGateHonest(ctx, path);
+    } catch (err) {
+      violations.push({ ruleId: "MWG-GATE-01", message: `receipt read honesty failure: ${(err as Error).message}`, severity: "blocking", file: path });
+      continue;
+    }
+    if (content === null) {
       violations.push({ ruleId: "MWG-GATE-01", message: `unreadable receipt: ${path}`, severity: "blocking", file: path });
       continue;
     }
@@ -412,7 +452,8 @@ export async function validateScopeReceipts(ctx: PluginContext, scopeRef: string
              would miss byte-level changes that decode identically. */
           let current: string | null = null;
           try {
-            current = sha256hex(await ctx.workspace.readFileBytes(f));
+            const bytes = await readGateHonestBytes(ctx, f);
+            current = bytes === null ? null : sha256hex(bytes);
           } catch {
             current = null;
           }
@@ -441,9 +482,15 @@ export async function validateScopeReceipts(ctx: PluginContext, scopeRef: string
     const evPath = `${EVIDENCE_DIR}/${s.receipt.outputDigest}.out`;
     let evContent: string | null = null;
     try {
-      evContent = await ctx.workspace.readFile(evPath);
-    } catch {
-      evContent = null;
+      evContent = await readGateHonest(ctx, evPath);
+    } catch (err) {
+      violations.push({
+        ruleId: "MWG-GATE-08",
+        message: `evidence read honesty failure at ${evPath}: ${(err as Error).message}`,
+        severity: "blocking",
+        file: s.path,
+      });
+      continue;
     }
     if (evContent === null || sha256hex(evContent) !== s.receipt.outputDigest) {
       violations.push({

@@ -63,7 +63,12 @@ export function resolveProvider(requireAnchor?: string): ProviderResolution {
        is itself integrity-digested, so a tampered bin field already fails the
        gate; this check is the defense-in-depth containment layer. */
     const pkgRoot = dirname(pkgJsonPath);
-    if (!(binPath === pkgRoot || binPath.startsWith(pkgRoot + "/"))) {
+    /* OBS-A-30: containment comparison runs on separator-normalized paths —
+       pathResolve yields platform-native separators and a hardcoded slash
+       boundary would refuse every legitimate in-package bin on win32. */
+    const pkgRootNorm = pkgRoot.replace(/\\/g, "/").replace(/\/+$/, "");
+    const binPathNorm = binPath.replace(/\\/g, "/");
+    if (!(binPathNorm === pkgRootNorm || binPathNorm.startsWith(pkgRootNorm + "/"))) {
       return { ok: false, binPath: null, version: pkg.version, integrity: null, error: "provider bin escapes the package root — refused" };
     }
     return { ok: true, binPath, version: pkg.version ?? null, integrity: sha256hex(canonicalJson(pkg)), error: null, pkgDigest: sha256hex(canonicalJson(pkg)) };
@@ -192,7 +197,14 @@ export async function bindProviderIntegrity(ctx: PluginContext, resolution: Prov
           enumFailed = true;
           return;
         }
+        continue;
       }
+      /* OBS-A-29: an entry that is neither symlink, directory, nor regular
+         file (socket/fifo/device) must NOT be silently omitted — silence
+         would let pin content shape-shift outside the digest. Unsupported
+         types fail the binding closed. */
+      enumFailed = true;
+      return;
     }
   };
   await walk(pkgRoot, 0);

@@ -182,7 +182,16 @@ export const command: CommandModule = {
           stagingFailed = true;
           break;
         }
-        await ctx.workspace.writeFileBytes(staged, fileBytes.get(original)!);
+        /* OBS-B-27 round-19: exclusive no-follow creation — the staged file
+           cannot pre-exist and a symlinked final component refuses. Combined
+           with the unique unpredictable directory, per-write ancestor
+           revalidation, and post-write digest verification, the remaining
+           escape surface is the documented ancestor-swap microsecond window. */
+        if (typeof ctx.workspace.writeFileBytesExclusive === "function") {
+          await ctx.workspace.writeFileBytesExclusive(staged, fileBytes.get(original)!);
+        } else {
+          await ctx.workspace.writeFileBytes(staged, fileBytes.get(original)!);
+        }
       } catch {
         stagingFailed = true;
         break;
