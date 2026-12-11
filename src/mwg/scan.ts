@@ -63,6 +63,9 @@ export function classifyScope(paths: string[]): ScopeDecision {
       refused.push({ path: raw, reason: "secrets-shaped path" });
       continue;
     }
+    /* Extensionless entries are directory CANDIDATES only — expansion decides
+       by lstat. An extensionless regular file (src/.ssh/id_rsa) is never
+       scannable and never reaches the provider (OBS-B-11). */
     const isDirish = !extOf(p);
     if (!isDirish && !SCANNABLE_EXTENSIONS.has(extOf(p))) {
       refused.push({ path: raw, reason: `unsupported extension: ${extOf(p) || "none"}` });
@@ -166,6 +169,13 @@ export async function expandScopeEntries(
       if (st.isDirectory) {
         await walk(rel, depth + 1);
       } else if (st.isFile) {
+        /* OBS-B-11: regular files re-pass the extension allowlist — an
+           extensionless or unsupported file inside an accepted directory is
+           refused, never scanned. */
+        if (!SCANNABLE_EXTENSIONS.has(extOf(rel))) {
+          refused.push({ path: rel, reason: `unsupported extension in expansion: ${extOf(rel) || "none"}` });
+          continue;
+        }
         files.push(rel);
       }
     }
@@ -188,6 +198,10 @@ export async function expandScopeEntries(
     if (st.isDirectory) {
       await walk(entry, 0);
     } else if (st.isFile) {
+      if (!SCANNABLE_EXTENSIONS.has(extOf(entry))) {
+        refused.push({ path: entry, reason: `unsupported extension: ${extOf(entry) || "none"}` });
+        continue;
+      }
       files.push(entry);
     }
   }

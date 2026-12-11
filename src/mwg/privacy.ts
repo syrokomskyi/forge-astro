@@ -30,7 +30,7 @@ const URL_LIKE = /(?:https?:\/\/|www\.)/i;
    token with dot-separated alphanumeric labels ending in an alpha-only label
    of 2+ chars is domain-shaped (example.com, example.co.uk, example.cloud,
    whatever the next TLD is). Generic guidance phrases never need dots. */
-const BARE_DOMAIN = /(?:^|\s)[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*\.[a-z]{2,}(?:\/[^\s]*)?(?=\s|$)/i;
+const BARE_DOMAIN = /(?:^|\s)[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*\.[a-z]{2,}(?:\/[^\s]*)?(?=[\s,.;:!?)\]"'`]|$)/i;
 const EMAIL_LIKE = /[^\s@]+@[^\s@]+\.[^\s@]+/;
 const URI_SCHEME = /(?:^|\s)[a-z][a-z0-9+.-]{1,20}:[^\s]/i;
 
@@ -80,8 +80,11 @@ export function checkScopeRef(scopeRef: string): { ok: boolean; reason: string |
   if (normalized.split("/").includes("..")) return { ok: false, reason: "scope traversal refused" };
   if (/(?:^|\/)(?:\.env(?:\.|$)|secrets?(?:\/|\.|$))/i.test(normalized)) return { ok: false, reason: "secrets-shaped scope refused" };
   if (/[\x00-\x1f]/.test(scopeRef)) return { ok: false, reason: "control characters in scope refused" };
-  /* Credential-shaped values are never persisted — the receipt commits this
-     string verbatim into the repository. */
+  /* Credential-shaped, URL-shaped, and secret-shaped values are never
+     persisted — the receipt commits this string verbatim into the repository
+     (OBS-B-8 round-6: reuse the query-hygiene classes wholesale). */
   if (/(?:api[_-]?key|token|secret|password)\s*[:=]/i.test(scopeRef)) return { ok: false, reason: "credential-shaped scope refused" };
+  if (SECRET_SHAPED.test(scopeRef)) return { ok: false, reason: "secret-shaped scope refused" };
+  if (URL_LIKE.test(scopeRef) || BARE_DOMAIN.test(scopeRef) || EMAIL_LIKE.test(scopeRef) || URI_SCHEME.test(scopeRef)) return { ok: false, reason: "URL-shaped scope refused" };
   return { ok: true, reason: null };
 }

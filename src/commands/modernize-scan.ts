@@ -90,22 +90,22 @@ export const command: CommandModule = {
       operation: "legacy-scan",
       scopeRef,
       inputs: { scope: [...decision.accepted].sort() },
-      revision,
+      revision: receiptRevision,
       status: finalStatus,
       exitCode: spawned.exitCode,
       durationMs: spawned.durationMs,
       stdout: spawned.stdout,
       guideIds: [...new Set(candidates.flatMap((c) => c.guideIds))].sort(),
-      errorCode: status === "SUCCESS" ? null : status,
+      errorCode: finalStatus === "SUCCESS" ? null : finalStatus,
       resolution,
     });
     if (spawned.stdout.length > 0) await persistOutputEvidence(ctx, spawned.stdout);
     const receiptPath = await persistReceipt(ctx, receipt);
-    if (status !== "SUCCESS" || !report) {
+    if (finalStatus !== "SUCCESS" || !report) {
       return {
         status: "fail" as const,
-        violations: [{ ruleId: "MWG-SCAN-01", message: `scan did not produce valid output (${status}) — unavailability never masquerades as zero findings`, severity: "blocking" as const }],
-        data: { receiptPath, receiptStatus: status },
+        violations: [{ ruleId: "MWG-SCAN-01", message: `scan did not produce valid output (${finalStatus}) — unavailability never masquerades as zero findings`, severity: "blocking" as const }],
+        data: { receiptPath, receiptStatus: finalStatus },
       };
     }
     return {

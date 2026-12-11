@@ -77,10 +77,18 @@ export const command: CommandModule = {
         continue;
       }
       let parent: string | null = null;
+      let parentFailed = false;
       try {
         parent = (await ctx.git.exec(["rev-parse", `${introducing}^`])).trim() || null;
       } catch {
-        parent = null; // root commit has no parent
+        /* A rev-parse error is NOT proof of a root commit — a root commit
+           produces a valid empty-or-error answer indistinguishable here, so
+           the honest classification is unverifiable (OBS-A-15 round-6). */
+        parentFailed = true;
+      }
+      if (parentFailed) {
+        violations.push({ ruleId: "MWG-AUDIT-02", message: `parent resolution failed for ${path} introducing commit — historical evidence unverifiable`, severity: "blocking", file: path });
+        continue;
       }
       /* Root-commit edge: a receipt committed in the very first commit carries
          the pre-history null revision expectation — treated as inconsistent

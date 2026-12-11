@@ -85,8 +85,9 @@ export const command: CommandModule = {
     } catch {
       revision = null;
     }
-    let episodeRaced = revisionBefore !== null && revision !== null && revision !== revisionBefore;
-    if (revisionBefore === null && revision !== null) episodeRaced = true;
+    /* Unresolvable pre-operation HEAD is never "no race" — episode binding
+       was impossible when the operation started (aligned with retrieve). */
+    const episodeRaced = revisionBefore === null || revision !== revisionBefore;
     if (episodeRaced && status === "SUCCESS") {
       revision = null;
     }

@@ -219,7 +219,23 @@ export async function validateScopeReceipts(ctx: PluginContext, scopeRef: string
      and re-digest to the same value. Missing or mismatched evidence means the
      exact-output claim is unverifiable — fail closed. */
   for (const s of scopedCurrent) {
-    if (s.receipt.status !== "SUCCESS" || typeof s.receipt.outputDigest !== "string") continue;
+    /* OBS-A-18: every current receipt carrying an output digest is verified —
+       NO_MATCH search evidence is no exception; two unverifiable null-digest
+       NO_MATCH receipts can never bound anything (they fail validation
+       upstream since non-SUCCESS may legitimately carry null only when no
+       output existed — but a NO_MATCH search DID produce output, so its
+       digest must be present and verified). */
+    if (typeof s.receipt.outputDigest !== "string") {
+      if (s.receipt.status === "NO_MATCH" || s.receipt.status === "SUCCESS") {
+        violations.push({
+          ruleId: "MWG-GATE-08",
+          message: `receipt ${s.path} has status ${s.receipt.status} but no output digest — output evidence missing for an output-producing operation`,
+          severity: "blocking",
+          file: s.path,
+        });
+      }
+      continue;
+    }
     const evPath = `${EVIDENCE_DIR}/${s.receipt.outputDigest}.out`;
     let evContent: string | null = null;
     try {

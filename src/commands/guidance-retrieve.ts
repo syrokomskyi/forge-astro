@@ -99,7 +99,10 @@ export const command: CommandModule = {
     } catch {
       revision = null;
     }
-    const episodeRaced = revisionBefore !== null && revision !== revisionBefore;
+    /* OBS-D-6 round-6: an unresolvable pre-operation HEAD is never "no race"
+       — verifiability was missing when the operation started, so the evidence
+       is episode-unbound regardless of what the post-operation read says. */
+    const episodeRaced = revisionBefore === null || revision !== revisionBefore;
     if (episodeRaced && status === "SUCCESS") {
       /* HEAD moved during the operation — evidence belongs to neither episode. */
       revision = null;

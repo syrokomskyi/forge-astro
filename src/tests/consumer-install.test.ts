@@ -21,7 +21,7 @@ function installConsumer(): string | null {
     mkdirSync(join(consumer, "node_modules", "@warpgogol", "forge-astro"), { recursive: true });
     execFileSync("tar", ["-xzf", join(packTmp, tgz), "-C", join(consumer, "node_modules", "@warpgogol", "forge-astro"), "--strip-components=1"], { timeout: 30000 });
     writeFileSync(join(consumer, "package.json"), JSON.stringify({ name: "consumer", type: "module", dependencies: { "modern-web-guidance": "1.0.4" } }, null, 2));
-    execFileSync("pnpm", ["install", "--ignore-workspace"], { cwd: consumer, stdio: "pipe", timeout: 240000 });
+    execFileSync("pnpm", ["install", "--ignore-workspace", "--offline", "--ignore-scripts"], { cwd: consumer, stdio: "pipe", timeout: 240000 });
     return consumer;
   } catch {
     return null;
