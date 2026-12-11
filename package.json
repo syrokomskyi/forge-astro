@@ -1,6 +1,6 @@
 {
   "name": "@warpgogol/forge-astro",
-  "version": "1.2.4",
+  "version": "1.2.5",
   "private": false,
   "type": "module",
   "license": "Apache-2.0",
