@@ -3,6 +3,27 @@ import { checkQueryHygiene, parseMwgrc } from "../mwg/privacy.ts";
 import { parseSearchOutput, parseScanOutput, buildReceipt, type ProviderResolution } from "../mwg/provider.ts";
 import { validateReceiptContent } from "../mwg/receipt.ts";
 import { classifyScope, candidateKey, normalizeCandidates } from "../mwg/scan.ts";
+
+/* OBS-A-28: integrity binding now enumerates the whole pin package through
+   readdir/lstat/readlink — harnesses answer in-memory paths first and fall
+   back to the real filesystem for pin paths, exactly like the read fallback. */
+const realFsFallback = {
+  readdir: async (dir: string) => {
+    const { readdirSync } = await import("node:fs");
+    return readdirSync("/" + dir, { withFileTypes: true }).map((d) => ({
+      name: d.name, isFile: d.isFile(), isDirectory: d.isDirectory(),
+    }));
+  },
+  lstat: async (p: string) => {
+    const { lstatSync } = await import("node:fs");
+    const st = lstatSync("/" + p);
+    return { isSymbolicLink: st.isSymbolicLink(), isFile: st.isFile(), isDirectory: st.isDirectory(), size: st.size, mtimeMs: st.mtimeMs };
+  },
+  readlink: async (p: string) => {
+    const { readlinkSync } = await import("node:fs");
+    return readlinkSync("/" + p, "utf8") as string;
+  },
+};
 import { createHash } from "node:crypto";
 import { canonicalJson, MWG_POLICY } from "../mwg/types.ts";
 
@@ -317,7 +338,24 @@ describe("command-to-gate integrity coherence (OBS-E-11)", () => {
           }
         },
         exists: async (p: string) => p in files,
-        writeFile: async () => {},
+        writeFile: async (p: string, c: string) => { files[p] = c; },
+        readdir: async (dir: string) => realFsFallback.readdir(dir),
+        lstat: async (p: string) => {
+          if (p in files) return { isSymbolicLink: false, isFile: true, isDirectory: false, size: files[p]!.length, mtimeMs: 0 };
+          const prefix = p + "/";
+          if (Object.keys(files).some((k) => k.startsWith(prefix))) {
+            return { isSymbolicLink: false, isFile: false, isDirectory: true, size: 0, mtimeMs: 0 };
+          }
+          try {
+            return await realFsFallback.lstat(p);
+          } catch {
+            if (p === "docs" || p === "docs/guidance" || p.startsWith("docs/guidance/")) {
+              return { isSymbolicLink: false, isFile: false, isDirectory: true, size: 0, mtimeMs: 0 };
+            }
+            throw new Error("missing");
+          }
+        },
+        readlink: async (p: string) => realFsFallback.readlink(p),
       },
       git: {
         exec: async () => {
@@ -354,6 +392,17 @@ describe("command-to-gate integrity coherence (OBS-E-11)", () => {
     const persistCtx = harness({}, HEAD);
     persistCtx.workspace.writeFile = async (p: string, c: string) => { written[p] = c; };
     persistCtx.workspace.exists = async (p: string) => p in written;
+    const baseRead = persistCtx.workspace.readFile.bind(persistCtx.workspace);
+    persistCtx.workspace.readFile = async (p: string) => (p in written ? written[p]! : baseRead(p));
+    const baseLstat = persistCtx.workspace.lstat.bind(persistCtx.workspace);
+    persistCtx.workspace.lstat = async (p: string) => {
+      if (p in written) return { isSymbolicLink: false, isFile: true, isDirectory: false, size: written[p]!.length, mtimeMs: 0 };
+      const prefix = p + "/";
+      if (Object.keys(written).some((k) => k.startsWith(prefix))) {
+        return { isSymbolicLink: false, isFile: false, isDirectory: true, size: 0, mtimeMs: 0 };
+      }
+      return baseLstat(p);
+    };
     await persistOutputEvidence(persistCtx as never, "[]");
     await persistReceipt(persistCtx as never, receipt);
     /* second distinct NO_MATCH query — bounded search evidence */
@@ -427,7 +476,24 @@ describe("episode gate semantics (OBS-D-1/D-2/D-4)", () => {
           }
         },
         exists: async (p: string) => p in files,
-        writeFile: async () => {},
+        writeFile: async (p: string, c: string) => { files[p] = c; },
+        readdir: async (dir: string) => realFsFallback.readdir(dir),
+        lstat: async (p: string) => {
+          if (p in files) return { isSymbolicLink: false, isFile: true, isDirectory: false, size: files[p]!.length, mtimeMs: 0 };
+          const prefix = p + "/";
+          if (Object.keys(files).some((k) => k.startsWith(prefix))) {
+            return { isSymbolicLink: false, isFile: false, isDirectory: true, size: 0, mtimeMs: 0 };
+          }
+          try {
+            return await realFsFallback.lstat(p);
+          } catch {
+            if (p === "docs" || p === "docs/guidance" || p.startsWith("docs/guidance/")) {
+              return { isSymbolicLink: false, isFile: false, isDirectory: true, size: 0, mtimeMs: 0 };
+            }
+            throw new Error("missing");
+          }
+        },
+        readlink: async (p: string) => realFsFallback.readlink(p),
       },
       git: {
         exec: async () => {
@@ -718,16 +784,28 @@ describe("scan command coverage honesty (OBS-C-14) and bounded-enumeration enfor
     const ctx: Record<string, unknown> = {
       paths: { root: () => "/" },
       workspace: {
-        readdir: async (d: string) => childrenOf(d),
+        readdir: async (d: string) => {
+          const inMem = childrenOf(d);
+          if (inMem.length > 0) return inMem;
+          return realFsFallback.readdir(d);
+        },
         readdirBounded: opts.withBounded ? async (d: string, max: number) => {
           const all = childrenOf(d);
           return { entries: all.slice(0, max), truncated: all.length > max };
         } : undefined,
         lstat: async (p: string) => {
+          if (p in contents) return { isSymbolicLink: false, isFile: true, isDirectory: false };
           const kind = tree[p];
-          if (!kind) throw new Error("missing");
-          return { isSymbolicLink: kind === "link", isFile: kind === "file", isDirectory: kind === "dir" };
+          if (kind) return { isSymbolicLink: kind === "link", isFile: kind === "file", isDirectory: kind === "dir" };
+          /* a path with in-memory descendants is a real directory — writeFileBytes
+             materializes its parents exactly like the port does */
+          const prefix = p + "/";
+          if (Object.keys(contents).some((k) => k.startsWith(prefix)) || Object.keys(tree).some((k) => k.startsWith(prefix))) {
+            return { isSymbolicLink: false, isFile: false, isDirectory: true };
+          }
+          return realFsFallback.lstat(p);
         },
+        readlink: async (p: string) => realFsFallback.readlink(p),
         readFile: async (p: string) => {
           if (p in contents) return contents[p]!;
           const { readFileSync } = await import("node:fs");
@@ -755,8 +833,8 @@ describe("scan command coverage honesty (OBS-C-14) and bounded-enumeration enfor
             throw new Error("missing");
           }
         },
-        writeFile: async () => {},
-        writeFileBytes: async () => {},
+        writeFile: async (p: string, c: string) => { contents[p] = c; },
+        writeFileBytes: async (p: string, b: Uint8Array) => { contents[p] = Buffer.from(b).toString("utf8"); },
         list: async () => [],
         exists: async () => false,
       },
@@ -801,6 +879,41 @@ describe("scan command coverage honesty (OBS-C-14) and bounded-enumeration enfor
     expect(res.status).toBe("fail");
     const data = res.data as { receiptStatus?: string } | undefined;
     expect(data?.receiptStatus).toBe("INVALID_OUTPUT");
+  });
+
+  it("targets omitting a staged input or undercounted coverage downgrade SUCCESS (OBS-A-25 round-17)", async () => {
+    const scan = (await import("../commands/modernize-scan.ts")).default;
+    const tree2 = { src: "dir" as const, "src/a.astro": "file" as const, "src/b.astro": "file" as const };
+    const contents2 = { "src/a.astro": "<html></html>", "src/b.astro": "<div></div>" };
+    /* case 1: provider echoes only one of two staged files at full count */
+    const ctx1 = scanHarness(tree2, contents2, { withBounded: true });
+    (ctx1.process as { spawn: unknown }).spawn = async (_bin: string, argv: string[]) => {
+      const staged = stagedOf(argv);
+      return {
+        stdout: JSON.stringify({
+          targets: [staged[0]], totalFindings: 0, guides: [],
+          activeRuleCount: 0, scannedFileCount: staged.length, activeGuideCount: 0,
+        }),
+        stderr: "", exitCode: 0, timedOut: false,
+      };
+    };
+    expect((await scan.run(ctx1 as never, { scope: "src" })).status).not.toBe("pass");
+    /* case 2: full targets but scannedFileCount below the staged size */
+    const ctx2 = scanHarness(tree2, contents2, { withBounded: true });
+    (ctx2.process as { spawn: unknown }).spawn = async (_bin: string, argv: string[]) => {
+      const staged = stagedOf(argv);
+      return {
+        stdout: JSON.stringify({
+          targets: staged, totalFindings: 0, guides: [],
+          activeRuleCount: 0, scannedFileCount: staged.length - 1, activeGuideCount: 0,
+        }),
+        stderr: "", exitCode: 0, timedOut: false,
+      };
+    };
+    expect((await scan.run(ctx2 as never, { scope: "src" })).status).not.toBe("pass");
+    /* control: exact echo passes reconciliation — legitimate scans stay green */
+    const ctx3 = scanHarness(tree2, contents2, { withBounded: true });
+    expect((await scan.run(ctx3 as never, { scope: "src" })).status).toBe("pass");
   });
 
   it("the provider receives only staged workspace-owned copies, never original paths (OBS-B-25)", async () => {
@@ -937,6 +1050,9 @@ describe("byte-level provider binding (OBS-E-16)", () => {
         readFile: async () => Buffer.from(bytes).toString("utf8"),
         readFileBytes: async () => bytes,
         readFileBytesNoFollow: async () => bytes,
+        readdir: async (dir: string) => realFsFallback.readdir(dir),
+        lstat: async (p: string) => realFsFallback.lstat(p),
+        readlink: async (p: string) => realFsFallback.readlink(p),
       },
     });
     /* valid U+FFFD (ef bf bd) vs invalid ff — both decode to "\ufffd" for one
@@ -975,23 +1091,31 @@ describe("command-level scan byte digests (OBS-E-17)", () => {
       });
     };
     const written: Record<string, string> = {};
+    const writtenBytes = new Map<string, Uint8Array>();
     const ctx = {
       paths: { root: () => "/" },
       workspace: {
         readdir: async (d: string) => {
-          if (d !== "src") return [];
-          return [{ name: "a.ts", isFile: true, isDirectory: false }];
+          if (d === "src") return [{ name: "a.ts", isFile: true, isDirectory: false }];
+          return realFsFallback.readdir(d);
         },
         readdirBounded: async (d: string, max: number) => {
           const all = d === "src" ? [{ name: "a.ts", isFile: true, isDirectory: false }] : [];
           return { entries: all.slice(0, max), truncated: all.length > max };
         },
         lstat: async (p: string) => {
+          if (p in written || writtenBytes.has(p)) return { isSymbolicLink: false, isFile: true, isDirectory: false };
           const kind = tree[p as keyof typeof tree];
-          if (!kind) throw new Error("missing");
-          return { isSymbolicLink: false, isFile: kind === "file", isDirectory: kind === "dir" };
+          if (kind) return { isSymbolicLink: false, isFile: kind === "file", isDirectory: kind === "dir" };
+          const prefix = p + "/";
+          if (Object.keys(written).some((k) => k.startsWith(prefix)) || [...writtenBytes.keys()].some((k) => k.startsWith(prefix)) || Object.keys(tree).some((k) => k.startsWith(prefix))) {
+            return { isSymbolicLink: false, isFile: false, isDirectory: true };
+          }
+          return realFsFallback.lstat(p);
         },
+        readlink: async (p: string) => realFsFallback.readlink(p),
         readFile: async (p: string) => {
+          if (p in written) return written[p]!;
           if (p === "src/a.ts") return Buffer.from(rawBytes).toString("utf8");
           const { readFileSync } = await import("node:fs");
           try {
@@ -1001,6 +1125,7 @@ describe("command-level scan byte digests (OBS-E-17)", () => {
           }
         },
         readFileBytes: async (p: string) => {
+          if (writtenBytes.has(p)) return writtenBytes.get(p)!;
           if (p === "src/a.ts") return rawBytes;
           const { readFileSync } = await import("node:fs");
           try {
@@ -1010,6 +1135,7 @@ describe("command-level scan byte digests (OBS-E-17)", () => {
           }
         },
         readFileBytesNoFollow: async (p: string) => {
+          if (writtenBytes.has(p)) return writtenBytes.get(p)!;
           if (p === "src/a.ts") return rawBytes;
           const { readFileSync } = await import("node:fs");
           try {
@@ -1019,7 +1145,7 @@ describe("command-level scan byte digests (OBS-E-17)", () => {
           }
         },
         writeFile: async (p: string, c: string) => { written[p] = c; },
-        writeFileBytes: async () => {},
+        writeFileBytes: async (p: string, b: Uint8Array) => { writtenBytes.set(p, new Uint8Array(b)); },
         list: async () => [],
         exists: async () => false,
       },

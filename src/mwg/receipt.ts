@@ -32,6 +32,62 @@ export const EVIDENCE_DIR = "docs/guidance/evidence";
    filename IS the sha256 digest the receipt carries as outputDigest, so the
    gate can recompute and compare — verifiable exact-output evidence under
    DNA-5, never a creation-time claim. Immutable and deduplicating. */
+/* OBS-B-28: evidence and receipt paths are predictable and written through
+   symlink-following port writes — a symlinked ancestor (docs, docs/guidance,
+   the evidence dir itself) redirects the write outside the workspace, and a
+   same-path readback would verify coherently through the same redirect. The
+   write discipline is therefore: validate every ancestor symlink-free BEFORE
+   the write, write, then re-validate the ancestors AND require the destination
+   itself to be a regular file by lstat — plus the byte readback. A swap inside
+   the window surfaces as a post-write ancestor/link anomaly and fails loud.
+   Residual: a sub-microsecond swap race inherent to pure-userland writes —
+   exclusive no-follow creation would close it but the port exposes no such
+   primitive; documented, narrowest feasible. */
+async function ancestorsSymlinkFree(ctx: PluginContext, ancestors: string[]): Promise<boolean> {
+  for (const rel of ancestors) {
+    try {
+      const st = await ctx.workspace.lstat(rel);
+      if (st.isSymbolicLink) return false;
+      if (!st.isDirectory) return false;
+    } catch {
+      /* missing — will be created as a real directory by the port write */
+    }
+  }
+  return true;
+}
+
+async function hardenedEvidenceWrite(ctx: PluginContext, rel: string, content: string, verify: (readback: string) => boolean): Promise<void> {
+  const dir = rel.split("/").slice(0, -1).join("/");
+  const ancestors: string[] = [];
+  const segs = dir.split("/");
+  for (let i = 1; i <= segs.length; i++) ancestors.push(segs.slice(0, i).join("/"));
+  if (!(await ancestorsSymlinkFree(ctx, ancestors))) {
+    throw new Error(`evidence write refused: symlinked ancestor in ${dir} — write would redirect outside the workspace`);
+  }
+  await ctx.workspace.writeFile(rel, content);
+  if (!(await ancestorsSymlinkFree(ctx, ancestors))) {
+    throw new Error(`evidence write anomaly: ancestor chain of ${rel} became symlinked during write — concurrent swap suspected`);
+  }
+  let st: { isSymbolicLink: boolean; isFile: boolean } | null = null;
+  try {
+    st = await ctx.workspace.lstat(rel);
+  } catch {
+    st = null;
+  }
+  if (!st || st.isSymbolicLink || !st.isFile) {
+    throw new Error(`evidence ${rel} is not a regular file after write — write-through-symlink or port incoherence, refusing`);
+  }
+  let written: string | null = null;
+  try {
+    written = await ctx.workspace.readFile(rel);
+  } catch {
+    written = null;
+  }
+  if (written === null || !verify(written)) {
+    throw new Error(`evidence ${rel} did not persist verifiably — write-through-symlink or port incoherence, refusing`);
+  }
+}
+
 export async function persistOutputEvidence(ctx: PluginContext, output: string): Promise<string> {
   const digest = sha256hex(output);
   const rel = `${EVIDENCE_DIR}/${digest}.out`;
@@ -51,7 +107,7 @@ export async function persistOutputEvidence(ctx: PluginContext, output: string):
     }
     return rel;
   }
-  await ctx.workspace.writeFile(rel, output);
+  await hardenedEvidenceWrite(ctx, rel, output, (written) => sha256hex(written) === digest);
   return rel;
 }
 
@@ -74,7 +130,7 @@ export async function persistReceipt(ctx: PluginContext, receipt: MwgReceipt): P
     }
     return rel;
   }
-  await ctx.workspace.writeFile(rel, expected);
+  await hardenedEvidenceWrite(ctx, rel, expected, (written) => written === expected);
   return rel;
 }
 

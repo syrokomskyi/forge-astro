@@ -9,7 +9,7 @@ keyed by stable hash, never automatic fixes, never a quality pass.
 </purpose>
 <CHANGE_SUMMARY><item>RFC-0059: initial.</item></CHANGE_SUMMARY>
 */
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import type { CommandModule, PluginContext } from "@warpgogol/forge/sdk";
 import { resolveProvider, bindProviderIntegrity, spawnProvider, parseScanOutput, buildReceipt } from "../mwg/provider.ts";
 import { checkScopeRef } from "../mwg/privacy.ts";
@@ -130,7 +130,7 @@ export const command: CommandModule = {
        verified symlink-free before any write. writeFileBytes follows symlinks,
        so unpredictability plus ancestor validation is the control; a symlinked
        destination inside a fresh directory cannot pre-exist. */
-    const stageId = `${Date.now().toString(36)}-${createHash("sha256").update(String(Math.random())).digest("hex").slice(0, 12)}`;
+    const stageId = `${Date.now().toString(36)}-${randomBytes(12).toString("hex")}`;
     const STAGE_DIR = `.forge/tmp/mwg/scan-stage/${stageId}`;
     const extOf = (p: string) => {
       const m = p.match(/\.[^./\\]+$/);
@@ -169,6 +169,36 @@ export const command: CommandModule = {
     if (stagingFailed) {
       return { status: "fail" as const, violations: [{ ruleId: "MWG-SCOPE-07", message: "scan staging failed — byte-verified input snapshot unwritable through the workspace port, fail-closed", severity: "blocking" as const }] };
     }
+    /* OBS-B-27: writeFileBytes follows symlinks — a concurrent ancestor swap
+       after the one-time chain check could redirect staged bytes outside the
+       workspace. Every staged copy is therefore re-read through the
+       symlink-proof nofollow primitive and digest-compared against the source
+       bytes BEFORE the provider ever sees the path. A redirected or incoherent
+       write surfaces as a digest mismatch or a nofollow refusal — the scan
+       fails closed and never scans outside bytes. The ancestor chain is also
+       re-validated after staging, narrowing the swap window further. */
+    for (const rel of [".forge/tmp/mwg", ".forge/tmp/mwg/scan-stage", STAGE_DIR]) {
+      try {
+        const st = await ctx.workspace.lstat(rel);
+        if (st.isSymbolicLink || !st.isDirectory) {
+          return { status: "fail" as const, violations: [{ ruleId: "MWG-SCOPE-10", message: `staging ancestor ${rel} is not a stable directory after writes — concurrent swap suspected, fail-closed`, severity: "blocking" as const }] };
+        }
+      } catch {
+        return { status: "fail" as const, violations: [{ ruleId: "MWG-SCOPE-10", message: `staging ancestor ${rel} unverifiable after writes — fail-closed`, severity: "blocking" as const }] };
+      }
+    }
+    for (const staged of stagedFiles) {
+      const original = stagedToOriginal.get(staged)!;
+      try {
+        const stagedBytes = await ctx.workspace.readFileBytesNoFollow(staged);
+        const st = await ctx.workspace.lstat(staged);
+        if (st.isSymbolicLink || !st.isFile || digestOf(stagedBytes) !== digestOf(fileBytes.get(original)!)) {
+          return { status: "fail" as const, violations: [{ ruleId: "MWG-SCOPE-11", message: `staged copy ${staged} failed byte-verification — write redirection or incoherent port, fail-closed`, severity: "blocking" as const }] };
+        }
+      } catch {
+        return { status: "fail" as const, violations: [{ ruleId: "MWG-SCOPE-11", message: `staged copy ${staged} unreadable as a stable regular file — fail-closed`, severity: "blocking" as const }] };
+      }
+    }
     /* OBS-D-6: episode binding captured before AND after — a concurrent
        commit mid-operation straddles two episodes and cannot produce
        SUCCESS evidence for either. */
@@ -206,16 +236,21 @@ export const command: CommandModule = {
        coverage accounting is fabrication-shaped, never a successful scan. */
     let coverageConsistent = true;
     if (report) {
-      /* OBS-A-25 round-16: strict reconciliation — no duplicate targets,
-         no empty coverage when inputs exist, counts coherent with the input
-         semantics. A scan that covered nothing is never a successful scan. */
-      if (report.targets.some((t) => !stagedSet.has(t))) {
+      /* OBS-A-25 round-17: exact reconciliation. Empirically characterized
+         against the pinned 1.0.4 binary: `targets` echoes every input path
+         and `scannedFileCount` counts files actually scanned; every extension
+         the expansion accepts (.astro/.html/.css/.js/.jsx/.ts/.tsx/.mjs/.cjs/
+         .vue/.svelte) IS scanned — verified 11/11 against the pin — so a
+         legitimate scan always satisfies exact equality. A target set that
+         omits a staged input, carries extras or duplicates, or a count below
+         the staged size means coverage the evidence claims never happened. */
+      if (report.targets.length !== stagedFiles.length) {
         coverageConsistent = false;
       } else if (new Set(report.targets).size !== report.targets.length) {
         coverageConsistent = false;
-      } else if (report.targets.length === 0 || report.scannedFileCount === 0) {
+      } else if (!report.targets.every((t) => stagedSet.has(t))) {
         coverageConsistent = false;
-      } else if (report.scannedFileCount > stagedFiles.length || report.scannedFileCount < report.targets.length) {
+      } else if (report.scannedFileCount !== stagedFiles.length) {
         coverageConsistent = false;
       }
     }

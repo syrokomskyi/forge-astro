@@ -109,7 +109,64 @@ export async function bindProviderIntegrity(ctx: PluginContext, resolution: Prov
     }
     executables[exe] = sha256hex(bytes);
   }
-  resolution.integrity = sha256hex(canonicalJson({ pkg: resolution.pkgDigest, executables }));
+  /* OBS-A-28: executable bytes alone do not bind the evidence inputs — the
+     pinned CLI loads guide Markdown and generated index assets at runtime,
+     and swapping those changes guidance while every receipt digest stays
+     valid. The integrity binding therefore covers the COMPLETE installed
+     pin package: every regular file's bytes and every symlink's target,
+     enumerated recursively through the workspace port with hard caps — a
+     pin layout that cannot be enumerated or exceeds the caps fails closed.
+     The gate recomputes through this same function, so both sides of the
+     evidence contract always agree on what the provider IS. */
+  const pkgRoot = binDir.split("/").slice(0, -2).join("/");
+  const assetEntries: Record<string, string> = {};
+  const MAX_ENTRIES = 4000;
+  const MAX_DEPTH = 8;
+  let enumCount = 0;
+  let enumFailed = false;
+  const walk = async (dir: string, depth: number): Promise<void> => {
+    if (enumFailed) return;
+    if (depth > MAX_DEPTH) {
+      enumFailed = true;
+      return;
+    }
+    let listing: { name: string; isFile: boolean; isDirectory: boolean }[];
+    try {
+      listing = await ctx.workspace.readdir(dir);
+    } catch {
+      enumFailed = true;
+      return;
+    }
+    for (const entry of listing) {
+      if (enumFailed) return;
+      if (++enumCount > MAX_ENTRIES) {
+        enumFailed = true;
+        return;
+      }
+      const rel = `${dir}/${entry.name}`;
+      if (entry.isDirectory) {
+        await walk(rel, depth + 1);
+        continue;
+      }
+      if (entry.isFile) {
+        try {
+          const st = await ctx.workspace.lstat(rel);
+          if (st.isSymbolicLink) {
+            const target = await ctx.workspace.readlink(rel);
+            assetEntries[rel] = sha256hex("symlink\0" + target);
+            continue;
+          }
+          assetEntries[rel] = sha256hex(await ctx.workspace.readFileBytes(rel));
+        } catch {
+          enumFailed = true;
+          return;
+        }
+      }
+    }
+  };
+  await walk(pkgRoot, 0);
+  if (enumFailed || enumCount === 0) return false;
+  resolution.integrity = sha256hex(canonicalJson({ pkg: resolution.pkgDigest, executables, assets: assetEntries }));
   /* OBS-C-15: mark the binding explicitly — buildReceipt refuses unbound
      resolutions, so the exported receipt-creation path can never mint a
      package.json-only digest the gate would reject. */
