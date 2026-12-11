@@ -1326,6 +1326,53 @@ describe("round-16 regression: OBS-A-27 evidence re-digest verification", () => 
 });
 
 
+describe("round-28 regression: OBS-B-47/B-48/B-49/B-50 credential-shape depth", () => {
+  it("every strict credential label refuses a long lowercase value in queries (OBS-E-15)", async () => {
+    const { checkQueryHygiene } = await import("../mwg/privacy.ts");
+    for (const label of ["secret", "password", "passwd", "passphrase", "api key", "apikey", "api_key"]) {
+      const q = `${label} abcdefghijklmnop`;
+      expect(checkQueryHygiene(q).ok, `strict label ${label} + lowercase value must be refused`).toBe(false);
+    }
+  });
+
+  it("separator phrases and assignment syntax do not evade strict labels (OBS-B-48)", async () => {
+    const { checkQueryHygiene } = await import("../mwg/privacy.ts");
+    for (const q of [
+      "password is correcthorsebatterystaple",
+      "secret is abcdefghijklmnop",
+      "password are correcthorsebatterystaple",
+      "secret = abcdefghijklmnop",
+      "secret: abcdefghijklmnop",
+    ]) {
+      expect(checkQueryHygiene(q).ok, `${q} must be refused`).toBe(false);
+    }
+    /* legitimate prose after a label stays accepted */
+    expect(checkQueryHygiene("password rotation policies").ok).toBe(true);
+  });
+
+  it("a benign first candidate never suppresses a later credential token (OBS-B-49)", async () => {
+    const { checkQueryHygiene } = await import("../mwg/privacy.ts");
+    expect(checkQueryHygiene("WebAssemblyMemory64Spec AbCdEfGhIjKlMnOpQrStUvWxYz012345").ok).toBe(false);
+    /* and the benign identifier alone is still accepted */
+    expect(checkQueryHygiene("WebAssemblyMemory64Spec guide").ok).toBe(true);
+  });
+
+  it("scope refs refuse strict-label values, separator forms, and high-entropy segments (OBS-B-47/B-50)", async () => {
+    const { checkScopeRef } = await import("../mwg/privacy.ts");
+    for (const scope of [
+      "secret abcdefghijklmnop",
+      "password is correcthorsebatterystaple",
+      "src/AbCdEfGhIjKlMnOpQrStUvWxYz012345",
+      "src/secret abcdefghijklmnop",
+    ]) {
+      expect(checkScopeRef(scope).ok, `scope ${scope} must be refused`).toBe(false);
+    }
+    /* camelCase technical segments stay accepted */
+    expect(checkScopeRef("src/intersectionObserver").ok).toBe(true);
+    expect(checkScopeRef("src/WebAssemblyMemory64Spec").ok).toBe(true);
+  });
+});
+
 describe("round-27 regression: OBS-B-45 non-ENOENT ancestor failure", () => {
   it("a non-ENOENT lstat failure on a store ancestor fails the audit BEFORE enumeration", async () => {
     const audit = (await import("../commands/guidance-receipt-audit.ts")).default;
