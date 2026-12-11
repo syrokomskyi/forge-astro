@@ -23,7 +23,7 @@ export const command: CommandModule = {
     scope: { kind: "string", required: false, description: "scopeRef the receipt answers for" },
   },
   reads: ["node_modules/modern-web-guidance"],
-  writes: ["docs/guidance/receipts"],
+  writes: ["docs/guidance/receipts", ".forge/tmp/mwg"],
   async run(ctx: PluginContext, args: Record<string, unknown>) {
     const idsRaw = args["ids"];
     const ids = Array.isArray(idsRaw) ? idsRaw.filter((x): x is string => typeof x === "string") : typeof idsRaw === "string" ? idsRaw.split(",").map((s) => s.trim()).filter(Boolean) : [];
@@ -60,7 +60,7 @@ export const command: CommandModule = {
        missing guide is never recorded as full SUCCESS. */
     const gateLike = /origin[- ]trial|volatile|not enabled|requires.*(enable|opt)/i.test(spawned.stdout.slice(0, 1200)) || /origin[- ]trial|volatile/i.test(spawned.stderr.slice(0, 400));
     const missingIds = guideContent !== null ? ids.filter((id) => !guideContent.includes(id)) : ids;
-    const status = spawned.timedOut
+    const status = spawned.refused ? "POLICY_DENIED" : spawned.timedOut
       ? "TIMEOUT"
       : spawned.overlimit
         ? "INVALID_OUTPUT"

@@ -53,7 +53,8 @@ copy-only, or test-only changes — say so explicitly and move on.
 
 A NO_MATCH search is acceptable evidence ONLY when the bounded search workflow
 is documented: at least two distinct generic queries attempted, receipts
-persisted with `--bounded-search true`. One lazy query is not evidence.
+persisted — the gate derives boundedness from at least two distinct same-scope
+NO_MATCH search receipts. One lazy query is not evidence.
 
 ## Modernization scans
 

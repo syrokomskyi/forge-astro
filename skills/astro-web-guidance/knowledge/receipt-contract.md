@@ -29,3 +29,17 @@ and scanning are offline operations — no network egress occurs at all.
 Receipts bind evidence; they cannot prove the agent read the guide. This is
 inherent to agent-executed workflows — mitigation is digest-bound evidence
 plus review-time recalculation, not pretense.
+
+## Episode semantics (normative)
+
+The receipt gate is a **working-episode control**: evidence is current iff its
+`revision` equals HEAD at validation time. Committing the episode's work (with
+its receipts) supersedes them — superseded receipts are immutable history,
+never blockers, never passes. A scope fails only for absence of current
+passing evidence. In a non-git or unreadable workspace the gate fails closed
+(MWG-GATE-07). Audit invariant for committed receipts: a receipt in commit C
+is well-formed iff `receipt.revision == rev-parse(C^)`.
+
+Practical workflow: consult guidance (search/retrieve) → do the work → run
+`astro.guidance.receipt.validate` → commit everything in one commit. Never
+consult once and reuse across commits — each episode re-consults.

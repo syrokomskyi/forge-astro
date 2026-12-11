@@ -11,6 +11,9 @@ capabilities:
     - node
   network: false
   gitMutation: false
+  # Child-environment allowlist construction reads exactly these keys through
+  # the SDK EnvPort (OBS-C-5) — nothing else is visible to the plugin.
+  envKeys: [PATH, LANG, LC_ALL, LC_CTYPE]
 registers:
   profiles: profiles/
   commands:

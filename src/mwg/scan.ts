@@ -12,8 +12,10 @@ revision) — advisory review items, never automatic fixes.
 import { createHash } from "node:crypto";
 import type { ScanFinding } from "./provider.ts";
 
-const REFUSED_SEGMENTS = new Set(["node_modules", "dist", "build", ".astro", ".git", "vendor", ".output", "coverage", ".cache"]);
-const SECRET_SHAPED_PATH = /(?:^|\/)(?:\.env(?:\.|$)|secrets?(?:\/|\.))/i;
+const REFUSED_SEGMENTS = new Set(["node_modules", "dist", "build", ".astro", ".git", "vendor", ".output", "coverage", ".cache", "generated"]);
+/* Exact directory names count too: `secrets` itself, `foo/secrets`, and any
+   `.env*` file are refused — descendants included by the trailing slash. */
+const SECRET_SHAPED_PATH = /(?:^|\/)(?:\.env(?:\.|$)|secrets?(?:\/|\.|$))/i;
 const SCANNABLE_EXTENSIONS = new Set([".astro", ".html", ".css", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".vue", ".svelte"]);
 
 export interface ScopeDecision {

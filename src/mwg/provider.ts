@@ -18,6 +18,7 @@ import { createHash } from "node:crypto";
 import { dirname, resolve as pathResolve } from "node:path";
 import type { PluginContext } from "@warpgogol/forge/sdk";
 import { MWG_POLICY, canonicalJson, type MwgOperation, type MwgReceipt, type MwgReceiptStatus } from "./types.ts";
+import { parseMwgrc } from "./privacy.ts";
 
 export interface ProviderResolution {
   ok: boolean;
@@ -59,10 +60,12 @@ export function resolveProvider(requireAnchor?: string): ProviderResolution {
 /** Privacy-hardened child environment (RFC-0059 C01): PATH/locale/tmp only,
    plus DISABLE_TELEMETRY=1 as the third independent telemetry-off mechanism.
    Nothing else inherits — no tokens, no user env, no machine identity. */
-export function mwgChildEnv(workspaceTmp?: string): Record<string, string> {
+export function mwgChildEnv(workspaceTmp: string | undefined, getEnv: (key: string) => string | undefined): Record<string, string> {
   const env: Record<string, string> = { DISABLE_TELEMETRY: "1" };
+  /* OBS-C-5: environment reads go through the SDK EnvPort — every key is
+     manifest-declared (envKeys) and auditable; no ambient process.env reads. */
   for (const key of ["PATH", "LANG", "LC_ALL", "LC_CTYPE"]) {
-    const v = process.env[key];
+    const v = getEnv(key);
     if (typeof v === "string" && v.length > 0) env[key] = v;
   }
   /* Guide temp-file redirection is confined to a workspace-scoped tmp dir so
@@ -83,6 +86,8 @@ export interface SpawnResult {
   durationMs: number;
   timedOut: boolean;
   overlimit: boolean;
+  /** Set when the invocation was refused pre-spawn (e.g. .mwgrc merge refusal). */
+  refused?: string;
 }
 
 /** Bounded spawn through the SDK port. The port enforces its own mandatory
@@ -102,10 +107,28 @@ export async function spawnProvider(
   timeoutMs: number,
 ): Promise<SpawnResult> {
   const started = Date.now();
-  /* The forge CLI executes plugin commands with cwd at the workspace root;
-     the ProcessPort spawn cwd default confirms it. TMPDIR is confined under
-     that root so guide temp files stay inside workspace scope. */
-  const workspaceTmp = pathResolve(process.cwd(), MWG_WORKSPACE_TMP);
+  /* OBS-B-7: the workspace root comes from the SDK PathResolverPort, never
+     ambient process.cwd() — host cwd and plugin workspace are the same root
+     by contract, and this is the port that guarantees it. */
+  const workspaceTmp = pathResolve(ctx.paths.root(), MWG_WORKSPACE_TMP);
+  /* OBS-B-4: .mwgrc merge-refusal enforced before every spawn — malformed or
+     telemetry-conflicting project configuration is refused fail-closed, never
+     merged, never repaired silently. */
+  let mwgrcContent: string | null = null;
+  try {
+    if (await ctx.workspace.exists(".mwgrc")) mwgrcContent = await ctx.workspace.readFile(".mwgrc");
+  } catch {
+    return { stdout: "", stderr: ".mwgrc unreadable", exitCode: null, durationMs: 0, timedOut: false, overlimit: false, refused: ".mwgrc exists but is unreadable — fail-closed" };
+  }
+  if (mwgrcContent !== null) {
+    const state = parseMwgrc(mwgrcContent);
+    if (state.malformed) {
+      return { stdout: "", stderr: "malformed .mwgrc", exitCode: null, durationMs: 0, timedOut: false, overlimit: false, refused: ".mwgrc is malformed JSON — fail-closed merge refusal, fix or remove it" };
+    }
+    if (!state.telemetryOff) {
+      return { stdout: "", stderr: ".mwgrc telemetry conflict", exitCode: null, durationMs: 0, timedOut: false, overlimit: false, refused: ".mwgrc does not disable telemetry (telemetry must be exactly false) — conflicting configuration refused" };
+    }
+  }
   /* The tmp dir must exist — the pin silently falls back to the system tmp
      when its configured temp dir is absent (OBS-A-6). writeFile creates
      parents through the workspace port. */
@@ -118,7 +141,7 @@ export async function spawnProvider(
      INSIDE the child before the provider bin loads — host-independent, so
      consumers on any forge version get the privacy contract (the SDK env
      contract remains as defense-in-depth on hosts that honor it). */
-  const result = await ctx.process.spawn(process.execPath, [childWrapperPath(), binPath, workspaceTmp, ...argv], { timeoutMs, env: mwgChildEnv(workspaceTmp) });
+  const result = await ctx.process.spawn(process.execPath, [childWrapperPath(), binPath, workspaceTmp, ...argv], { timeoutMs, env: mwgChildEnv(workspaceTmp, (key) => ctx.env.get(key)) });
   const durationMs = Date.now() - started;
   const overlimit =
     Buffer.byteLength(result.stdout, "utf8") > MWG_POLICY.maxStdoutBytes ||
@@ -254,11 +277,21 @@ export async function readGuideTempFile(
     /* The printed path must point inside the designated workspace tmp root —
        the pin prints absolute paths there because TMPDIR is confined. */
     const normalized = printedPath.replace(/\\/g, "/");
-    const expectedRoot = pathResolve(process.cwd(), MWG_WORKSPACE_TMP).replace(/\\/g, "/") + "/";
+    const expectedRoot = pathResolve(ctx.paths.root(), MWG_WORKSPACE_TMP).replace(/\\/g, "/") + "/";
     if (!normalized.startsWith(expectedRoot)) return null;
     const base = normalized.slice(expectedRoot.length);
     if (!/^mwg-guide-[^/]*$/.test(base) || base.includes("/")) return null;
-    const content = await ctx.workspace.readFile(`${MWG_WORKSPACE_TMP}/${base}`);
+    const rel = `${MWG_WORKSPACE_TMP}/${base}`;
+    /* OBS-B-3: reject symlinks at the original path BEFORE reading — the
+       workspace port's readFile follows links, so a planted link must never
+       reach it. readlink succeeds only on a link; anything else throws. */
+    try {
+      await ctx.workspace.readlink(rel);
+      return null;
+    } catch {
+      /* not a symlink — the only acceptable shape */
+    }
+    const content = await ctx.workspace.readFile(rel);
     if (Buffer.byteLength(content, "utf8") > MWG_POLICY.maxGuideFileBytes) return null;
     return { content, digest: sha256hex(content) };
   } catch {

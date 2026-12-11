@@ -3,6 +3,7 @@ import { checkQueryHygiene, parseMwgrc } from "../mwg/privacy.ts";
 import { parseSearchOutput, parseScanOutput, buildReceipt, type ProviderResolution } from "../mwg/provider.ts";
 import { validateReceiptContent } from "../mwg/receipt.ts";
 import { classifyScope, candidateKey, normalizeCandidates } from "../mwg/scan.ts";
+import { createHash } from "node:crypto";
 import { canonicalJson, MWG_POLICY } from "../mwg/types.ts";
 
 describe("query hygiene (C01 privacy)", () => {
@@ -170,5 +171,133 @@ describe("canonical json", () => {
   });
   it("policy digest input is well-defined", () => {
     expect(canonicalJson(MWG_POLICY)).toContain('"pinVersion":"1.0.4"');
+  });
+});
+
+
+describe("query hygiene — extended URL-like forms (OBS-B-5)", () => {
+  it("rejects bare domains", () => {
+    expect(checkQueryHygiene("example.com dialog").ok).toBe(false);
+    expect(checkQueryHygiene("react.dev hooks").ok).toBe(false);
+  });
+  it("rejects email-shaped values", () => {
+    expect(checkQueryHygiene("user@example.com help").ok).toBe(false);
+  });
+  it("rejects non-http uri schemes", () => {
+    expect(checkQueryHygiene("ftp://host dialog").ok).toBe(false);
+  });
+  it("still accepts generic capability phrases", () => {
+    expect(checkQueryHygiene("modal dialog focus").ok).toBe(true);
+    expect(checkQueryHygiene("responsive images").ok).toBe(true);
+  });
+});
+
+describe("scan scope — generated and secrets enforcement (OBS-B-1)", () => {
+  it("refuses generated paths", () => {
+    const d = classifyScope(["generated/file.html"]);
+    expect(d.accepted).toEqual([]);
+    expect(d.refused[0]?.reason).toContain("generated");
+  });
+  it("refuses the exact secrets directory and descendants", () => {
+    for (const p of ["secrets", "secrets/key.txt", "config/secrets"]) {
+      const d = classifyScope([p]);
+      expect(d.accepted, p).toEqual([]);
+    }
+  });
+  it("still accepts authored source paths", () => {
+    const d = classifyScope(["src/components/Modal.astro"]);
+    expect(d.accepted).toEqual(["src/components/Modal.astro"]);
+  });
+});
+
+describe("receipt shape guards (OBS-A-8/A-9)", () => {
+  it("null, primitive, and array roots are structurally invalid", () => {
+    for (const bad of ["null", "[]", '"string"', "42"]) {
+      expect(validateReceiptContent(bad, "x.json").valid).toBe(false);
+    }
+  });
+  it("SUCCESS without a sha256 outputDigest never validates", () => {
+    const base = {
+      schema: "forge-astro:mwg-receipt/v1",
+      operation: "retrieve",
+      providerVersion: "1.0.4",
+      providerIntegrity: "a".repeat(64),
+      policyDigest: "",
+      inputDigest: "b".repeat(64),
+      inputs: { ids: ["x"] },
+      scopeRef: "src",
+      status: "SUCCESS",
+      durationMs: 1,
+      guideIds: ["x"],
+      outputDigest: null,
+      revision: "c".repeat(40),
+      exitCode: 0,
+    };
+    const r = validateReceiptContent(JSON.stringify(base), "x.json");
+    expect(r.valid).toBe(false);
+    expect(r.problems.join(" ")).toContain("outputDigest");
+  });
+});
+
+describe("episode gate semantics (OBS-D-1/D-2/D-4)", () => {
+  const HEAD = "1".repeat(40);
+  function harness(files: Record<string, string>, head: string | null) {
+    return {
+      workspace: {
+        list: async (dir: string) => Object.keys(files).filter((f) => f.startsWith(dir + "/")).map((f) => f.slice(dir.length + 1)),
+        readFile: async (p: string) => {
+          if (!(p in files)) throw new Error("missing");
+          return files[p]!;
+        },
+        exists: async (p: string) => p in files,
+        writeFile: async () => {},
+      },
+      git: {
+        exec: async () => {
+          if (head === null) throw new Error("no git");
+          return head + "\n";
+        },
+      },
+    };
+  }
+  function validReceipt(over: Record<string, unknown>): string {
+    const r = {
+      schema: "forge-astro:mwg-receipt/v1",
+      operation: "retrieve",
+      providerVersion: "1.0.4",
+      providerIntegrity: "a".repeat(64),
+      inputDigest: "",
+      inputs: { ids: ["dialog"] },
+      scopeRef: "src",
+      status: "SUCCESS",
+      durationMs: 5,
+      guideIds: ["dialog"],
+      outputDigest: "d".repeat(64),
+      revision: HEAD,
+      exitCode: 0,
+      ...over,
+    };
+    /* recompute the digests the validator re-derives */
+    (r as Record<string, unknown>)["inputDigest"] = createHash("sha256").update(canonicalJson({ operation: r.operation, scopeRef: r.scopeRef, inputs: r.inputs })).digest("hex");
+    (r as Record<string, unknown>)["policyDigest"] = createHash("sha256").update(canonicalJson(MWG_POLICY)).digest("hex");
+    return JSON.stringify(r, null, 2);
+  }
+  it("fails closed when HEAD is unresolvable (MWG-GATE-07)", async () => {
+    const { validateScopeReceipts } = await import("../mwg/receipt.ts");
+    const files = { "docs/guidance/receipts/a.json": validReceipt({}) };
+    const res = await validateScopeReceipts(harness(files, null) as never, "src");
+    expect(res.status).toBe("fail");
+    expect(res.violations.map((v) => v.ruleId)).toContain("MWG-GATE-07");
+  });
+  it("superseded receipts are ignored, never permanent blockers (OBS-D-4)", async () => {
+    const { validateScopeReceipts } = await import("../mwg/receipt.ts");
+    const stale = validReceipt({ revision: "0".repeat(40) });
+    const files = { "docs/guidance/receipts/stale.json": stale };
+    const res = await validateScopeReceipts(harness(files, HEAD) as never, "src");
+    expect(res.status).toBe("fail");
+    /* exactly one blocking violation — absence of current evidence (GATE-05),
+       not a per-stale-receipt cascade */
+    expect(res.violations).toHaveLength(1);
+    expect(res.violations[0]?.ruleId).toBe("MWG-GATE-05");
   });
 });

@@ -7,7 +7,7 @@
 */
 import { describe, it, expect } from "vitest";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, writeFileSync, readdirSync, existsSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -51,5 +51,66 @@ describe("packed artifact executes in a clean consumer install", () => {
     const result = await gate.run(harnessCtx, { scope: "src/components" });
     expect(result.status).toBe("fail");
     expect(JSON.stringify(result.violations)).toContain("MWG-GATE-03");
+  }, 300000);
+
+  it("packed gate PASSES on current-episode evidence and fails closed after the episode closes (OBS-E-2/D-2)", async () => {
+    const consumer = installConsumer();
+    expect(consumer, "consumer install failed").not.toBeNull();
+    if (!consumer) return;
+    /* Real git workspace — episode binding is verifiable. */
+    execFileSync("git", ["init", "-q"], { cwd: consumer, timeout: 30000 });
+    writeFileSync(join(consumer, "seed.txt"), "seed\n");
+    execFileSync("git", ["add", "-A"], { cwd: consumer, timeout: 30000 });
+    execFileSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "seed"], { cwd: consumer, timeout: 30000 });
+    const head = execFileSync("git", ["rev-parse", "HEAD"], { cwd: consumer, encoding: "utf8", timeout: 30000 }).trim();
+    /* Forge a structurally valid current-episode retrieve receipt through the
+       PUBLIC contract surface: correct revision, correct digests, pin-true
+       provider integrity recomputed exactly as the provider derives it. */
+    const { createHash } = await import("node:crypto");
+    const { canonicalJson, MWG_POLICY } = await import("../mwg/types.ts");
+    const pkgJson = JSON.parse(readFileSync(join(consumer, "node_modules", "modern-web-guidance", "package.json"), "utf8")) as Record<string, unknown>;
+    const integrity = createHash("sha256").update(canonicalJson(pkgJson)).digest("hex");
+    const receipt: Record<string, unknown> = {
+      schema: "forge-astro:mwg-receipt/v1",
+      operation: "retrieve",
+      providerVersion: "1.0.4",
+      providerIntegrity: integrity,
+      inputDigest: "",
+      inputs: { ids: ["dialog"] },
+      revision: head,
+      scopeRef: "src/components",
+      status: "SUCCESS",
+      exitCode: 0,
+      durationMs: 10,
+      outputDigest: "f".repeat(64),
+      guideIds: ["dialog"],
+      errorCode: null,
+    };
+    receipt["inputDigest"] = createHash("sha256").update(canonicalJson({ operation: "retrieve", scopeRef: "src/components", inputs: receipt["inputs"] })).digest("hex");
+    receipt["policyDigest"] = createHash("sha256").update(canonicalJson(MWG_POLICY)).digest("hex");
+    mkdirSync(join(consumer, "docs", "guidance", "receipts"), { recursive: true });
+    writeFileSync(join(consumer, "docs", "guidance", "receipts", "current.json"), JSON.stringify(receipt, null, 2) + "\n");
+    const gate = (await import(join(consumer, "node_modules", "@warpgogol", "forge-astro", "dist", "commands", "guidance-receipt-validate.js"))).default;
+    const { readFileSync: rf, readdirSync: rd } = await import("node:fs");
+    const harnessCtx = {
+      workspace: {
+        readFile: async (p: string) => rf(join(consumer, p), "utf8"),
+        writeFile: async () => {},
+        exists: async (p: string) => existsSync(join(consumer, p)),
+        list: async (d: string) => rd(join(consumer, d)),
+      },
+      git: {
+        exec: async (args: string[]) => execFileSync("git", args, { cwd: consumer, encoding: "utf8", timeout: 30000 }),
+      },
+    };
+    const passing = await gate.run(harnessCtx, { scope: "src/components" });
+    expect(JSON.stringify(passing.violations ?? [])).toBe("[]");
+    expect(passing.status).toBe("pass");
+    /* Close the episode: a new commit supersedes the evidence — the gate must
+       fail with exactly the superseded-evidence violation, not a cascade. */
+    execFileSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "close-episode", "--allow-empty"], { cwd: consumer, timeout: 30000 });
+    const stale = await gate.run(harnessCtx, { scope: "src/components" });
+    expect(stale.status).toBe("fail");
+    expect((stale.violations ?? []).map((v: { ruleId: string }) => v.ruleId)).toEqual(["MWG-GATE-05"]);
   }, 300000);
 });

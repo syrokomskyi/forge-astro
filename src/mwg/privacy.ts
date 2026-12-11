@@ -4,11 +4,12 @@
 MWG privacy guards (RFC-0059 C01): query hygiene (no path-like, URL-like or
 secret-shaped content ever reaches the provider argv) and project .mwgrc
 telemetry-off enforcement with fail-closed merge semantics. Defense in depth:
-argv --telemetry=false (always appended by the provider) + project config;
-the ProcessPort has no per-spawn env control, so DISABLE_TELEMETRY cannot be
-injected per child — the two verified upstream mechanisms used here are the
-argv flag and .mwgrc, both confirmed effective against the pin. Retrieval and
-scanning are offline operations in the pin, so no network egress occurs at all.
+argv --telemetry=false (always appended by the child wrapper) + project config
+merge-refusal + DISABLE_TELEMETRY=1 injected by the child wrapper INSIDE the
+spawned process before the provider bin loads — host-independent (OBS-B-6).
+The SDK ProcessPort env contract is defense-in-depth on hosts that honor it.
+Retrieval and scanning are offline operations in the pin, so no network
+egress occurs at all.
 </purpose>
 <CHANGE_SUMMARY><item>RFC-0059: initial.</item></CHANGE_SUMMARY>
 */
@@ -23,6 +24,11 @@ const SECRET_SHAPED = /(?:sk-[A-Za-z0-9_-]{16,}|ghp_[A-Za-z0-9]{16,}|xox[baprs]-
 const PATH_LIKE = /(?:^|[\s"'`(=])(?:\.{0,2}\/|\/|~\/|[A-Za-z]:[\\/])/;
 const SEPARATOR_TOKEN = /(?:^|\s)\S*[\\/]\S*/;
 const URL_LIKE = /(?:https?:\/\/|www\.)/i;
+/* OBS-B-5: bare domains, email-shaped values, and any URI scheme are URL-like
+   even without http(s) — none may reach provider argv. */
+const BARE_DOMAIN = /(?:^|\s)[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.(?:com|org|net|io|dev|app|ai|co|me|info|biz|edu|gov|xyz|site|tech)(?:\/[^\s]*)?(?=\s|$)/i;
+const EMAIL_LIKE = /[^\s@]+@[^\s@]+\.[^\s@]+/;
+const URI_SCHEME = /(?:^|\s)[a-z][a-z0-9+.-]{1,20}:\/\//i;
 
 /** Guidance queries are generic capability phrases (2–5 words recommended).
    Anything shaped like a path, URL, or credential is refused before spawn. */
@@ -32,7 +38,7 @@ export function checkQueryHygiene(raw: string): QueryHygieneResult {
   if (query.length > 160) return { ok: false, reason: "query exceeds 160 chars", query };
   if (SECRET_SHAPED.test(query)) return { ok: false, reason: "query carries secret-shaped content", query };
   if (PATH_LIKE.test(query) || SEPARATOR_TOKEN.test(query)) return { ok: false, reason: "query carries path-like content", query };
-  if (URL_LIKE.test(query)) return { ok: false, reason: "query carries URL-like content", query };
+  if (URL_LIKE.test(query) || BARE_DOMAIN.test(query) || EMAIL_LIKE.test(query) || URI_SCHEME.test(query)) return { ok: false, reason: "query carries URL-like content", query };
   const words = query.split(" ").length;
   if (words < 2) return { ok: false, reason: "query must be a generic 2-5 word capability phrase — single words are too broad", query };
   if (words > 5) return { ok: false, reason: "query exceeds 5 words — guidance queries must be generic 2-5 word capability phrases", query };

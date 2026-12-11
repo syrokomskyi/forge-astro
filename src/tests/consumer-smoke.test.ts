@@ -12,7 +12,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { validateReceiptContent } from "../mwg/receipt.ts";
 
-const PRIVATE_PATTERNS = /werkstatt|leitstand|verbund|syrokomskyi\/|\/home\//i;
+/* Private-leak classes: internal system names and local machine paths. The
+   operator's public GitHub identity in the repository URL is NOT a leak — the
+   already-published npm artifact carries it as the public distribution channel
+   (verified against the registry). Local absolute paths (/home/…) remain
+   private regardless of whose they are. */
+const PRIVATE_PATTERNS = /werkstatt|leitstand|verbund|\/home\//i;
 
 function packToTemp(): { tgzPath: string; files: string[] } {
   const tmp = mkdtempSync(join(tmpdir(), "mwg-pack-"));
@@ -53,10 +58,22 @@ describe("consumer tarball certification (OBS-E-2)", () => {
         return "";
       }
     };
-    const surfaces = ["package/README.md", "package/forge.plugin.yaml", "package/skills/astro-web-guidance/SKILL.md", "package/dist/mwg/provider.js", "package/dist/mwg/receipt.js"];
-    for (const rel of surfaces) {
+    /* OBS-E-4: scan EVERY packaged text file, not a selection — a private
+       reference anywhere in the shipped artifact is a leak. Binary-ish files
+       that fail utf8 decoding are none here (the package ships text only). */
+    const walk = (dir: string): string[] => {
+      const out: string[] = [];
+      for (const entry of readdirSync(join(tmp, dir), { withFileTypes: true })) {
+        const rel = `${dir}/${entry.name}`;
+        if (entry.isDirectory()) out.push(...walk(rel));
+        else out.push(rel);
+      }
+      return out;
+    };
+    const allFiles = walk("package");
+    expect(allFiles.length).toBeGreaterThan(10);
+    for (const rel of allFiles) {
       const content = scanFile(rel);
-      expect(content.length, `${rel} unreadable in tarball`).toBeGreaterThan(0);
       expect(PRIVATE_PATTERNS.test(content), `private reference leaked into ${rel}`).toBe(false);
     }
   });

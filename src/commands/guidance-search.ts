@@ -23,7 +23,7 @@ export const command: CommandModule = {
     scope: { kind: "string", required: false, description: "scopeRef the receipt answers for" },
   },
   reads: ["node_modules/modern-web-guidance"],
-  writes: ["docs/guidance/receipts"],
+  writes: ["docs/guidance/receipts", ".forge/tmp/mwg"],
   async run(ctx: PluginContext, args: Record<string, unknown>) {
     const rawQuery = typeof args["query"] === "string" ? args["query"] : "";
     const scopeRef = typeof args["scope"] === "string" && args["scope"].length > 0 ? args["scope"] : "workspace";
@@ -33,11 +33,33 @@ export const command: CommandModule = {
     }
     const resolution = resolveProvider();
     if (!resolution.ok || !resolution.binPath) {
+      /* OBS-A-10: even provider-resolution failure is evidence — persist a
+         redacted UNAVAILABLE receipt (no stdout, no guide ids) so the audit
+         trail records the attempt honestly. */
+      let revision: string | null = null;
+      try {
+        revision = (await ctx.git.exec(["rev-parse", "HEAD"])).trim() || null;
+      } catch {
+        revision = null;
+      }
+      await persistReceipt(ctx, buildReceipt({
+        operation: "search",
+        scopeRef,
+        inputs: { query: hygiene.query },
+        status: "UNAVAILABLE",
+        exitCode: null,
+        durationMs: 0,
+        stdout: null,
+        guideIds: [],
+        errorCode: "UNAVAILABLE",
+        revision,
+        resolution,
+      }));
       return { status: "fail" as const, violations: [{ ruleId: "MWG-PROVIDER-01", message: resolution.error ?? "provider unresolvable", severity: "blocking" as const }] };
     }
     const spawned = await spawnProvider(ctx, resolution.binPath, ["search", hygiene.query], MWG_POLICY.timeoutMs.search);
     const hits = spawned.overlimit ? null : parseSearchOutput(spawned.stdout);
-    const status = spawned.timedOut ? "TIMEOUT" : spawned.overlimit ? "INVALID_OUTPUT" : hits === null ? "INVALID_OUTPUT" : hits.length === 0 ? "NO_MATCH" : "SUCCESS";
+    const status = spawned.refused ? "POLICY_DENIED" : spawned.timedOut ? "TIMEOUT" : spawned.overlimit ? "INVALID_OUTPUT" : hits === null ? "INVALID_OUTPUT" : hits.length === 0 ? "NO_MATCH" : "SUCCESS";
     let revision: string | null = null;
     try {
       revision = (await ctx.git.exec(["rev-parse", "HEAD"])).trim() || null;
@@ -59,7 +81,7 @@ export const command: CommandModule = {
     });
     const receiptPath = await persistReceipt(ctx, receipt);
     return {
-      status: status === "INVALID_OUTPUT" || status === "TIMEOUT" ? ("fail" as const) : ("pass" as const),
+      status: status === "INVALID_OUTPUT" || status === "TIMEOUT" || status === "POLICY_DENIED" ? ("fail" as const) : ("pass" as const),
       data: {
         hits: hits ?? [],
         receiptPath,

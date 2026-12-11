@@ -22,8 +22,10 @@ export const command: CommandModule = {
   flags: {
     scope: { kind: "string", required: true, description: "comma-separated workspace-relative authored-source paths" },
   },
-  reads: ["node_modules/modern-web-guidance"],
-  writes: ["docs/guidance/receipts"],
+  /* reads: the pinned provider package plus caller-supplied scan scope paths
+     (dynamic, workspace-relative, enforced authored-source-only by classifyScope). */
+  reads: ["node_modules/modern-web-guidance", "<workspace>/<scope-flag>"],
+  writes: ["docs/guidance/receipts", ".forge/tmp/mwg"],
   async run(ctx: PluginContext, args: Record<string, unknown>) {
     const rawScope = args["scope"];
     const scopeList = Array.isArray(rawScope) ? rawScope.filter((x): x is string => typeof x === "string") : typeof rawScope === "string" ? rawScope.split(",").map((s) => s.trim()).filter(Boolean) : [];
@@ -41,7 +43,7 @@ export const command: CommandModule = {
     const scopeRef = decision.accepted.join(",");
     const spawned = await spawnProvider(ctx, resolution.binPath, ["legacy-scan", ...decision.accepted, "--json"], MWG_POLICY.timeoutMs["legacy-scan"]);
     const report = spawned.overlimit ? null : parseScanOutput(spawned.stdout);
-    const status = spawned.timedOut ? "TIMEOUT" : spawned.overlimit ? "INVALID_OUTPUT" : report === null ? "INVALID_OUTPUT" : "SUCCESS";
+    const status = spawned.refused ? "POLICY_DENIED" : spawned.timedOut ? "TIMEOUT" : spawned.overlimit ? "INVALID_OUTPUT" : report === null ? "INVALID_OUTPUT" : "SUCCESS";
     /* Revision binding for candidate keys: the workspace revision is evidence
        context; fall back to content-only keys when unresolvable. */
     let revision = "unknown";
