@@ -1233,6 +1233,38 @@ describe("scan command coverage honesty (OBS-C-14) and bounded-enumeration enfor
     const data2 = res2.data as { candidates: Array<{ key: string }> };
     expect(data2.candidates[0]?.key).toBe(c.key);
   });
+
+  it("OBS-A-63: valid marked guide content carrying error wording still mints SUCCESS", async () => {
+    const retrieve = (await import("../commands/guidance-retrieve.ts")).default;
+    /* guide content with Guide-for markers + heading structure but carrying
+       error/success wording inside the first 400 bytes — the real 1.0.4
+       color/browser-ui-theming/highlight-text-ranges guides look exactly so */
+    const guide = [
+      "# error handling and not-found states",
+      "",
+      "When an error occurs, the not found state is unknown — usage: errors",
+      "and success/error wording pervades the opening bytes of real pinned",
+      "guides honestly, exactly as the 1.0.4 color and browser-ui-theming",
+      "guides carry error markers inside their first 400 characters today.",
+      "",
+      "--- Guide for dialog ---",
+      "",
+      "## Dialog patterns",
+      "",
+      "error error error — legitimate guide content, never a failure line.",
+    ].join("\n");
+    const tree: Record<string, "file" | "dir" | "link"> = { "src": "dir", "src/a.astro": "file" };
+    const contents: Record<string, string> = { "src/a.astro": "<div>x</div>" };
+    const ctx = scanHarness(tree, contents, { withBounded: true });
+    (ctx.process as { spawn: unknown }).spawn = async (_bin: string, argv: string[]) => {
+      void argv;
+      return { stdout: guide, stderr: "", exitCode: 0, timedOut: false };
+    };
+    const res = await retrieve.run(ctx as never, { ids: "dialog", scope: "src" });
+    expect(res.status).toBe("pass");
+    const data = res.data as { receiptStatus?: string } | undefined;
+    expect(data?.receiptStatus).toBe("SUCCESS");
+  });
 });
 
 describe("audit byte-identity through git objects (OBS-A-22 round-11)", () => {
@@ -1926,4 +1958,14 @@ describe("command metadata honesty (OBS-C-23)", () => {
       expect(command.mutatesState, `${command.id} persists receipts/evidence/staging — mutatesState required`).toBe(true);
     }
   });
+});
+
+describe("round-13/14 regression pins (OBS-A-63, OBS-C-65)", () => {
+  it("OBS-C-65: the validate gate declares the whole-workspace reads ceiling", async () => {
+    const validate = (await import("../commands/guidance-receipt-validate.ts")).default;
+    const reads = (validate as { reads?: string[] }).reads ?? [];
+    expect(reads).toContain("**/*");
+  });
+
+
 });
