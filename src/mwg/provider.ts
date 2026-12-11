@@ -113,7 +113,10 @@ export async function bindProviderIntegrity(ctx: PluginContext, resolution: Prov
        fail-closed rather than resolve-and-hope. */
     try {
       const st = await ctx.workspace.lstat(rel);
+      /* OBS-B-64 round-13: require a regular file, not merely non-symlink —
+         a FIFO named like the executable would hang the byte read in open. */
       if (st.isSymbolicLink) return false;
+      if (!st.isFile) return false;
     } catch {
       return false;
     }
