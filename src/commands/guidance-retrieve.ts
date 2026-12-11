@@ -25,6 +25,12 @@ export const command: CommandModule = {
   },
   reads: ["node_modules/modern-web-guidance", ".mwgrc", ".forge/tmp/mwg"],
   writes: ["docs/guidance/receipts", ".forge/tmp/mwg"],
+  envInputs: [
+    { name: "PATH", required: true },
+    { name: "LANG", required: false },
+    { name: "LC_ALL", required: false },
+    { name: "LC_CTYPE", required: false },
+  ],
   async run(ctx: PluginContext, args: Record<string, unknown>) {
     const idsRaw = args["ids"];
     const ids = Array.isArray(idsRaw) ? idsRaw.filter((x): x is string => typeof x === "string") : typeof idsRaw === "string" ? idsRaw.split(",").map((s) => s.trim()).filter(Boolean) : [];

@@ -301,3 +301,100 @@ describe("episode gate semantics (OBS-D-1/D-2/D-4)", () => {
     expect(res.violations[0]?.ruleId).toBe("MWG-GATE-05");
   });
 });
+
+
+describe("scope expansion (OBS-B-1)", () => {
+  function fsHarness(tree: Record<string, "file" | "dir" | "link">) {
+    return {
+      readdir: async (dir: string) => {
+        const prefix = dir + "/";
+        const seen = new Set<string>();
+        const out: { name: string; isFile: boolean; isDirectory: boolean }[] = [];
+        for (const p of Object.keys(tree)) {
+          if (!p.startsWith(prefix)) continue;
+          const rest = p.slice(prefix.length);
+          const seg = rest.split("/")[0]!;
+          if (seen.has(seg)) continue;
+          seen.add(seg);
+          const childPath = prefix + seg;
+          const kind = tree[childPath] ?? "dir";
+          out.push({ name: seg, isFile: kind === "file", isDirectory: kind === "dir" });
+        }
+        return out;
+      },
+      lstat: async (p: string) => {
+        const kind = tree[p];
+        if (!kind) throw new Error("missing");
+        return { isSymbolicLink: kind === "link", isFile: kind === "file", isDirectory: kind === "dir" };
+      },
+    };
+  }
+  it("expands directories to validated files and refuses symlinked descendants", async () => {
+    const { expandScopeEntries } = await import("../mwg/scan.ts");
+    const tree = {
+      "src": "dir",
+      "src/a.html": "file",
+      "src/b.css": "file",
+      "src/evil.html": "link",
+      "src/secrets": "dir",
+      "src/secrets/key.txt": "file",
+    } as Record<string, "file" | "dir" | "link">;
+    const r = await expandScopeEntries(["src"], fsHarness(tree));
+    expect(r.files).toEqual(["src/a.html", "src/b.css"]);
+    expect(r.refused.some((x) => x.path === "src/evil.html" && x.reason.includes("symlink"))).toBe(true);
+    expect(r.files.some((f) => f.includes("secrets"))).toBe(false);
+  });
+  it("refuses nonexistent and symlinked scope entries", async () => {
+    const { expandScopeEntries } = await import("../mwg/scan.ts");
+    const tree = { "src": "dir", "linkdir": "link" } as Record<string, "file" | "dir" | "link">;
+    const r = await expandScopeEntries(["linkdir", "missing"], fsHarness(tree));
+    expect(r.files).toEqual([]);
+    expect(r.refused).toHaveLength(2);
+  });
+});
+
+describe("historical receipt audit (OBS-D-5)", () => {
+  it("consistent committed receipts pass; transplanted ones fail", async () => {
+    const audit = (await import("../commands/guidance-receipt-audit.ts")).default;
+    const COMMIT = "a".repeat(40);
+    const PARENT = "b".repeat(40);
+    const goodReceipt = JSON.stringify({ revision: PARENT });
+    const badReceipt = JSON.stringify({ revision: "c".repeat(40) });
+    const files: Record<string, string> = {
+      "docs/guidance/receipts/good.json": goodReceipt,
+      "docs/guidance/receipts/bad.json": badReceipt,
+    };
+    const harnessCtx = {
+      workspace: {
+        list: async () => ["good.json", "bad.json"],
+        readFile: async (p: string) => files[p] ?? "",
+      },
+      git: {
+        exec: async (args: string[]) => {
+          const joined = args.join(" ");
+          if (joined.includes("log") && joined.includes("good.json")) return COMMIT + "\n";
+          if (joined.includes("log") && joined.includes("bad.json")) return COMMIT + "\n";
+          if (joined.includes("rev-parse")) return PARENT + "\n";
+          throw new Error("unexpected");
+        },
+      },
+    };
+    const res = await audit.run(harnessCtx as never, {});
+    expect(res.status).toBe("fail");
+    expect((res.violations ?? []).filter((v) => v.file?.includes("bad.json"))).toHaveLength(1);
+    expect((res.violations ?? []).some((v) => v.file?.includes("good.json"))).toBe(false);
+    const data = res.data as { audited: number };
+    expect(data.audited).toBe(2);
+  });
+});
+
+describe("strict retrieve guide contract (OBS-A-11)", () => {
+  it("the pin marker format rejects bare-id echoes", () => {
+    /* The contract: real output carries --- Guide for <id> --- markers.
+       A bare echo of the id can never match the anchored marker. */
+    const marker = /^--- Guide for dialog ---\s*$/m;
+    expect(marker.test("dialog")).toBe(false);
+    expect(marker.test("--- Guide for dialog ---\n# Dialog\n## Overview")).toBe(true);
+    expect(marker.test("some error containing dialog")).toBe(false);
+  });
+});

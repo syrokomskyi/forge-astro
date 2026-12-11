@@ -24,6 +24,12 @@ export const command: CommandModule = {
   },
   reads: ["node_modules/modern-web-guidance", ".mwgrc"],
   writes: ["docs/guidance/receipts", ".forge/tmp/mwg"],
+  envInputs: [
+    { name: "PATH", required: true },
+    { name: "LANG", required: false },
+    { name: "LC_ALL", required: false },
+    { name: "LC_CTYPE", required: false },
+  ],
   async run(ctx: PluginContext, args: Record<string, unknown>) {
     const rawQuery = typeof args["query"] === "string" ? args["query"] : "";
     const scopeRef = typeof args["scope"] === "string" && args["scope"].length > 0 ? args["scope"] : "workspace";

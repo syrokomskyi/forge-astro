@@ -300,14 +300,17 @@ export async function readGuideTempFile(
     } catch {
       /* not a symlink — the only acceptable shape */
     }
-    /* OBS-B-3: size cap enforced BEFORE the read via stat — an oversized file
-       is never fully allocated. Residual TOCTOU between probe and read is
-       documented honestly: the child writing its own temp dir could swap the
-       file mid-read; the worst case remains a workspace-confined read into a
-       digest/preview, and the content cap is re-verified post-read. */
+    /* OBS-B-3: lstat — the non-following observation. Anything but a regular
+       file (symlink, directory, device) is refused before any read, and the
+       size cap is enforced pre-read so an oversized file is never allocated.
+       Residual TOCTOU between lstat and read is documented honestly: the child
+       writing its own temp dir could swap the file mid-read; the worst case
+       remains a workspace-confined read into a digest/preview, and the content
+       cap is re-verified post-read. */
     try {
-      const st = await ctx.workspace.stat(rel);
-      if (st.isDirectory || st.size > MWG_POLICY.maxGuideFileBytes) return null;
+      const st = await ctx.workspace.lstat(rel);
+      if (!st.isFile || st.isSymbolicLink || st.isDirectory) return null;
+      if (st.size > MWG_POLICY.maxGuideFileBytes) return null;
     } catch {
       return null;
     }

@@ -1,0 +1,96 @@
+/*
+<MODULE_CONTRACT>
+<purpose>
+astro.guidance.receipt.audit (RFC-0059 amendment, OBS-D-5) — the historical
+receipt verifier. The live gate certifies the working episode; this command
+verifies the COMMITTED evidence chain: a receipt introduced in commit C is
+well-formed historical evidence iff its revision equals rev-parse(C^). The
+check is non-self-referential and verifiable at any later time. Uncommitted
+receipts are live-episode artifacts — reported, never violations.
+</purpose>
+<CHANGE_SUMMARY><item>RFC-0059 round-5: initial implementation.</item></CHANGE_SUMMARY>
+*/
+import type { CommandModule, PluginContext } from "@warpgogol/forge/sdk";
+import { RECEIPT_DIR } from "../mwg/receipt.ts";
+
+interface AuditEntry {
+  path: string;
+  introducingCommit: string | null;
+  parentOfIntroducing: string | null;
+  receiptRevision: string | null;
+  consistent: boolean;
+  note: string;
+}
+
+export const command: CommandModule = {
+  id: "astro.guidance.receipt.audit",
+  scope: "workspace",
+  description: "Verify committed guidance receipts against their introducing commit's parent (historical invariant)",
+  flags: {},
+  reads: ["docs/guidance/receipts"],
+  writes: [],
+  async run(ctx: PluginContext, _args: Record<string, unknown>) {
+    let entries: string[] = [];
+    try {
+      entries = await ctx.workspace.list(RECEIPT_DIR);
+    } catch {
+      entries = [];
+    }
+    const jsonEntries = entries.filter((e) => e.endsWith(".json"));
+    const results: AuditEntry[] = [];
+    const violations: Array<{ ruleId: string; message: string; severity: "blocking" | "advisory"; file?: string }> = [];
+    for (const entry of jsonEntries) {
+      const path = `${RECEIPT_DIR}/${entry}`;
+      let receiptRevision: string | null = null;
+      try {
+        const parsed = JSON.parse(await ctx.workspace.readFile(path)) as Record<string, unknown>;
+        receiptRevision = typeof parsed["revision"] === "string" ? parsed["revision"] : null;
+      } catch {
+        violations.push({ ruleId: "MWG-AUDIT-03", message: `unparseable committed receipt ${path}`, severity: "blocking", file: path });
+        continue;
+      }
+      /* The commit that introduced this exact file path. */
+      let introducing: string | null = null;
+      try {
+        introducing = (await ctx.git.exec(["log", "--diff-filter=A", "--format=%H", "-n", "1", "--", path])).trim() || null;
+      } catch {
+        introducing = null;
+      }
+      if (!introducing) {
+        results.push({ path, introducingCommit: null, parentOfIntroducing: null, receiptRevision, consistent: true, note: "uncommitted or untracked — live-episode artifact, outside historical audit scope" });
+        continue;
+      }
+      let parent: string | null = null;
+      try {
+        parent = (await ctx.git.exec(["rev-parse", `${introducing}^`])).trim() || null;
+      } catch {
+        parent = null; // root commit has no parent
+      }
+      /* Root-commit edge: a receipt committed in the very first commit carries
+         the pre-history null revision expectation — treated as inconsistent
+         unless revision is null. */
+      const consistent = parent !== null ? receiptRevision === parent : receiptRevision === null;
+      results.push({ path, introducingCommit: introducing, parentOfIntroducing: parent, receiptRevision, consistent, note: consistent ? "historical invariant holds" : "revision does not match the introducing commit's parent" });
+      if (!consistent) {
+        violations.push({
+          ruleId: "MWG-AUDIT-01",
+          message: `receipt ${path} records revision ${receiptRevision?.slice(0, 12) ?? "null"} but was introduced in ${introducing.slice(0, 12)} whose parent is ${parent?.slice(0, 12) ?? "none"} — fabricated or transplanted historical evidence`,
+          severity: "blocking",
+          file: path,
+        });
+      }
+    }
+    const committed = results.filter((r) => r.introducingCommit !== null);
+    return {
+      status: violations.length > 0 ? ("fail" as const) : ("pass" as const),
+      violations,
+      data: {
+        audited: committed.length,
+        uncommitted: results.length - committed.length,
+        inconsistent: violations.length,
+        entries: results,
+      },
+    };
+  },
+};
+export default command;

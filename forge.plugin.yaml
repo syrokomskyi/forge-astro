@@ -22,5 +22,6 @@ registers:
     - dist/commands/guidance-search.js
     - dist/commands/guidance-retrieve.js
     - dist/commands/guidance-receipt-validate.js
+    - dist/commands/guidance-receipt-audit.js
     - dist/commands/modernize-scan.js
   skills: skills/

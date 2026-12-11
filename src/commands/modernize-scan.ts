@@ -12,7 +12,7 @@ keyed by stable hash, never automatic fixes, never a quality pass.
 import type { CommandModule, PluginContext } from "@warpgogol/forge/sdk";
 import { resolveProvider, spawnProvider, parseScanOutput, buildReceipt } from "../mwg/provider.ts";
 import { persistReceipt, persistOutputEvidence } from "../mwg/receipt.ts";
-import { classifyScope, normalizeCandidates } from "../mwg/scan.ts";
+import { classifyScope, expandScopeEntries, normalizeCandidates } from "../mwg/scan.ts";
 import { MWG_POLICY } from "../mwg/types.ts";
 
 export const command: CommandModule = {
@@ -26,6 +26,12 @@ export const command: CommandModule = {
      (dynamic, workspace-relative, enforced authored-source-only by classifyScope). */
   reads: ["node_modules/modern-web-guidance", ".mwgrc", "<workspace>/<scope-flag>"],
   writes: ["docs/guidance/receipts", ".forge/tmp/mwg"],
+  envInputs: [
+    { name: "PATH", required: true },
+    { name: "LANG", required: false },
+    { name: "LC_ALL", required: false },
+    { name: "LC_CTYPE", required: false },
+  ],
   async run(ctx: PluginContext, args: Record<string, unknown>) {
     const rawScope = args["scope"];
     const scopeList = Array.isArray(rawScope) ? rawScope.filter((x): x is string => typeof x === "string") : typeof rawScope === "string" ? rawScope.split(",").map((s) => s.trim()).filter(Boolean) : [];
@@ -36,12 +42,24 @@ export const command: CommandModule = {
     if (decision.accepted.length === 0) {
       return { status: "fail" as const, violations: [{ ruleId: "MWG-SCOPE-02", message: `scope empty after enforcement: ${decision.refused.map((r) => `${r.path} (${r.reason})`).join("; ")}`, severity: "blocking" as const }] };
     }
+    /* OBS-B-1: directories never reach the provider — expand to validated
+       files with per-descendant exclusion enforcement and symlink refusal. */
+    const expansion = await expandScopeEntries(decision.accepted, {
+      readdir: (d) => ctx.workspace.readdir(d),
+      lstat: (p) => ctx.workspace.lstat(p),
+    });
+    if (expansion.files.length === 0) {
+      return { status: "fail" as const, violations: [{ ruleId: "MWG-SCOPE-03", message: `scope expands to zero authored-source files: ${[...decision.refused, ...expansion.refused].map((r) => `${r.path} (${r.reason})`).join("; ") || "empty directories"}`, severity: "blocking" as const }] };
+    }
+    if (expansion.truncated) {
+      return { status: "fail" as const, violations: [{ ruleId: "MWG-SCOPE-04", message: "scope exceeds the expansion cap — narrow it to explicit directories; blanket scans are refused by design", severity: "blocking" as const }] };
+    }
     const resolution = resolveProvider();
     if (!resolution.ok || !resolution.binPath) {
       return { status: "fail" as const, violations: [{ ruleId: "MWG-PROVIDER-01", message: resolution.error ?? "provider unresolvable", severity: "blocking" as const }] };
     }
     const scopeRef = decision.accepted.join(",");
-    const spawned = await spawnProvider(ctx, resolution.binPath, ["legacy-scan", ...decision.accepted, "--json"], MWG_POLICY.timeoutMs["legacy-scan"]);
+    const spawned = await spawnProvider(ctx, resolution.binPath, ["legacy-scan", ...expansion.files, "--json"], MWG_POLICY.timeoutMs["legacy-scan"]);
     const report = spawned.overlimit ? null : parseScanOutput(spawned.stdout);
     const status = spawned.refused ? "POLICY_DENIED" : spawned.timedOut ? "TIMEOUT" : spawned.overlimit ? "INVALID_OUTPUT" : report === null ? "INVALID_OUTPUT" : "SUCCESS";
     /* Revision binding for candidate keys: the workspace revision is evidence

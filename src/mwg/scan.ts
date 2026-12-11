@@ -102,3 +102,94 @@ export function normalizeCandidates(findings: ScanFinding[], revision: string): 
     guideIds: f.guideIds,
   }));
 }
+
+export interface ExpandedScope {
+  files: string[];
+  refused: Array<{ path: string; reason: string }>;
+  truncated: boolean;
+}
+
+export const SCAN_EXPANSION_CAP = 2000;
+
+/** Expand validated scope entries to concrete files BEFORE the provider sees
+   them (OBS-B-1): directory inputs are walked recursively through the
+   workspace port; every descendant re-passes classifyScope exclusion rules;
+   symlinks are never descended nor passed (lstat-verified). The pin receives
+   only authored-source FILES — never a directory it could walk unchecked. */
+export async function expandScopeEntries(
+  entries: string[],
+  io: {
+    readdir: (dir: string) => Promise<{ name: string; isFile: boolean; isDirectory: boolean }[]>;
+    lstat: (p: string) => Promise<{ isSymbolicLink: boolean; isFile: boolean; isDirectory: boolean }>;
+  },
+  cap: number = SCAN_EXPANSION_CAP,
+): Promise<ExpandedScope> {
+  const files: string[] = [];
+  const refused: Array<{ path: string; reason: string }> = [];
+  let truncated = false;
+  const walk = async (dir: string, depth: number): Promise<void> => {
+    if (files.length >= cap || depth > 12) {
+      truncated = true;
+      return;
+    }
+    let items: { name: string; isFile: boolean; isDirectory: boolean }[] = [];
+    try {
+      items = await io.readdir(dir);
+    } catch {
+      refused.push({ path: dir, reason: "unreadable directory" });
+      return;
+    }
+    for (const item of items) {
+      if (files.length >= cap) {
+        truncated = true;
+        return;
+      }
+      const rel = `${dir}/${item.name}`;
+      /* Exclusion rules apply to every descendant segment — a generated or
+         secrets subtree inside an accepted directory is still refused. */
+      const check = classifyScope([rel]);
+      if (check.accepted.length === 0) {
+        if (check.refused.length > 0 && !item.isDirectory) refused.push({ path: rel, reason: check.refused[0]!.reason });
+        continue;
+      }
+      let st: { isSymbolicLink: boolean; isFile: boolean; isDirectory: boolean } | null = null;
+      try {
+        st = await io.lstat(rel);
+      } catch {
+        st = null;
+      }
+      if (st === null) continue;
+      if (st.isSymbolicLink) {
+        refused.push({ path: rel, reason: "symlink — scan scope follows no links" });
+        continue;
+      }
+      if (st.isDirectory) {
+        await walk(rel, depth + 1);
+      } else if (st.isFile) {
+        files.push(rel);
+      }
+    }
+  };
+  for (const entry of entries) {
+    let st: { isSymbolicLink: boolean; isFile: boolean; isDirectory: boolean } | null = null;
+    try {
+      st = await io.lstat(entry);
+    } catch {
+      st = null;
+    }
+    if (st === null) {
+      refused.push({ path: entry, reason: "scope entry does not exist" });
+      continue;
+    }
+    if (st.isSymbolicLink) {
+      refused.push({ path: entry, reason: "symlink — scan scope follows no links" });
+      continue;
+    }
+    if (st.isDirectory) {
+      await walk(entry, 0);
+    } else if (st.isFile) {
+      files.push(entry);
+    }
+  }
+  return { files: [...new Set(files)].sort(), refused, truncated };
+}
