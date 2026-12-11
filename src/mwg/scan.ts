@@ -54,7 +54,11 @@ export function classifyScope(paths: string[]): ScopeDecision {
       refused.push({ path: raw, reason: "`..` traversal — scope must stay inside the workspace" });
       continue;
     }
-    const blocked = segments.find((s) => REFUSED_SEGMENTS.has(s));
+    /* OBS-B-20: case-insensitive filesystems alias casing variants onto the
+       same excluded directories — NODE_MODULES IS node_modules there, so the
+       reserved set applies case-insensitively everywhere (harmless extra
+       conservatism on case-sensitive filesystems). */
+    const blocked = segments.find((s) => REFUSED_SEGMENTS.has(s.toLowerCase()));
     if (blocked) {
       refused.push({ path: raw, reason: `excluded segment: ${blocked}` });
       continue;

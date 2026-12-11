@@ -33,6 +33,8 @@ describe("query hygiene (C01 privacy)", () => {
     expect(checkQueryHygiene("modal dialog (javascript:alert(1))").ok).toBe(false);
     expect(checkQueryHygiene("modal dialog,javascript:x").ok).toBe(false);
     expect(checkQueryHygiene("modal dialog javascript:x").ok).toBe(false);
+    expect(checkQueryHygiene("modal dialog!javascript:x").ok).toBe(false);
+    expect(checkQueryHygiene("modal dialog a:bc").ok).toBe(false);
     expect(checkQueryHygiene("api_key=abc123").ok).toBe(false);
   });
   it("rejects overlong and empty queries", () => {
@@ -791,6 +793,7 @@ describe("audit byte-identity through git objects (OBS-A-22 round-11)", () => {
     expect(workBytes.toString("utf8")).toBe(introBytes.toString("utf8")); // the lossy-equality precondition
     const digest = (b: Buffer) => createHash("sha256").update(b).digest("hex");
     const workDecoded = workBytes.toString("utf8");
+    const hashInvocations: string[][] = [];
     const harnessCtx = {
       workspace: {
         list: async () => ["r.json"],
@@ -803,7 +806,10 @@ describe("audit byte-identity through git objects (OBS-A-22 round-11)", () => {
           if (args[0] === "log") return COMMIT + "\n";
           if (joined.includes("rev-list")) return COMMIT + " " + PARENT + "\n";
           if (args[0] === "rev-parse") return digest(introBytes) + "\n";
-          if (args[0] === "hash-object") return digest(workBytes) + "\n";
+          if (args[0] === "hash-object") {
+            hashInvocations.push(args);
+            return digest(workBytes) + "\n";
+          }
           throw new Error("unexpected: " + joined);
         },
       },
@@ -811,5 +817,122 @@ describe("audit byte-identity through git objects (OBS-A-22 round-11)", () => {
     const res = await audit.run(harnessCtx as never, {});
     expect(res.status).toBe("fail");
     expect((res.violations ?? []).map((v) => v.ruleId)).toContain("MWG-AUDIT-05");
+    /* OBS-E-15: pin the path-aware invocation — dropping --path would
+       reintroduce the clean-filter false positive even though the digest
+       mismatch outcome above is unchanged in this harness. */
+    expect(hashInvocations.length).toBeGreaterThan(0);
+    expect(hashInvocations.every((a) => a.some((x) => x.startsWith("--path=")))).toBe(true);
+  });
+});
+
+describe("reserved scan segments are case-insensitive (OBS-B-20)", () => {
+  it("NODE_MODULES and casing variants are refused exactly like node_modules", async () => {
+    const { classifyScope } = await import("../mwg/scan.ts");
+    for (const variant of ["NODE_MODULES", "Node_Modules", "nOdE_mOdUlEs"]) {
+      const d = classifyScope([variant]);
+      expect(d.accepted).toHaveLength(0);
+      expect(d.refused[0]?.reason).toContain("excluded segment");
+    }
+    expect(classifyScope(["node_modules"]).accepted).toHaveLength(0);
+    /* benign lookalikes are NOT refused — the match is a full segment, exact-name */
+    const ok = classifyScope(["src/node_modules-docs"]);
+    expect(ok.refused.filter((r) => r.reason.includes("excluded segment"))).toHaveLength(0);
+  });
+});
+
+describe("byte-level provider binding (OBS-E-16)", () => {
+  it("distinct executable bytes decoding to the same string yield different integrity digests", async () => {
+    const { resolveProvider, bindProviderIntegrity } = await import("../mwg/provider.ts");
+    /* Two harness instances: the SAME decoded text for every file, but the
+       served raw bytes differ — byte-exact binding must distinguish them. */
+    const mkHarness = (bytes: Uint8Array) => ({
+      paths: { root: () => "/" },
+      workspace: {
+        readFile: async () => bytes.toString(),
+        /* decode equality: both byte sets decode to the same string below */
+        readFileBytes: async () => bytes,
+      },
+    });
+    /* valid U+FFFD (ef bf bd) vs invalid ff — both decode to "\ufffd" for one
+       replacement char position; replicate enough length to be realistic. */
+    const validBytes = new Uint8Array([0xef, 0xbf, 0xbd]);
+    const invalidBytes = new Uint8Array([0xff]);
+    expect(Buffer.from(validBytes).toString("utf8")).toBe(Buffer.from(invalidBytes).toString("utf8"));
+    const resA = resolveProvider();
+    const resB = resolveProvider();
+    expect(resA.ok && resB.ok).toBe(true);
+    expect(await bindProviderIntegrity(mkHarness(validBytes) as never, resA)).toBe(true);
+    expect(await bindProviderIntegrity(mkHarness(invalidBytes) as never, resB)).toBe(true);
+    expect(resA.integrity).not.toBe(resB.integrity);
+  });
+});
+
+describe("command-level scan byte digests (OBS-E-17)", () => {
+  const HEAD = "4".repeat(40);
+  it("persisted scan digests and race checks use raw bytes, not decoded strings", async () => {
+    const scan = (await import("../commands/modernize-scan.ts")).default;
+    /* workspace file whose bytes are invalid UTF-8 — the digest must be over
+       the RAW bytes; a decoded-string implementation yields a different
+       digest, so the assertion pins byte-exact creation. */
+    const rawBytes = new Uint8Array([0x61, 0xff, 0x62]);
+    const expectedDigest = createHash("sha256").update(rawBytes).digest("hex");
+    const decodedDigest = createHash("sha256").update(Buffer.from(rawBytes).toString("utf8"), "utf8").digest("hex");
+    expect(expectedDigest).not.toBe(decodedDigest);
+    const tree = { src: "dir" as const, "src/a.ts": "file" as const };
+    const scanJson = JSON.stringify({
+      targets: ["src/a.ts"], totalFindings: 0, guides: [],
+      activeRuleCount: 0, scannedFileCount: 1, activeGuideCount: 0,
+    });
+    const written: Record<string, string> = {};
+    const ctx = {
+      paths: { root: () => "/" },
+      workspace: {
+        readdir: async (d: string) => {
+          if (d !== "src") return [];
+          return [{ name: "a.ts", isFile: true, isDirectory: false }];
+        },
+        readdirBounded: async (d: string, max: number) => {
+          const all = d === "src" ? [{ name: "a.ts", isFile: true, isDirectory: false }] : [];
+          return { entries: all.slice(0, max), truncated: all.length > max };
+        },
+        lstat: async (p: string) => {
+          const kind = tree[p as keyof typeof tree];
+          if (!kind) throw new Error("missing");
+          return { isSymbolicLink: false, isFile: kind === "file", isDirectory: kind === "dir" };
+        },
+        readFile: async (p: string) => {
+          if (p === "src/a.ts") return Buffer.from(rawBytes).toString("utf8");
+          const { readFileSync } = await import("node:fs");
+          try {
+            return readFileSync("/" + p, "utf8");
+          } catch {
+            throw new Error("missing");
+          }
+        },
+        readFileBytes: async (p: string) => {
+          if (p === "src/a.ts") return rawBytes;
+          const { readFileSync } = await import("node:fs");
+          try {
+            return new Uint8Array(readFileSync("/" + p));
+          } catch {
+            throw new Error("missing");
+          }
+        },
+        writeFile: async (p: string, c: string) => { written[p] = c; },
+        list: async () => [],
+        exists: async () => false,
+      },
+      git: { exec: async () => HEAD + "\n" },
+      env: { get: () => undefined },
+      process: { spawn: async () => ({ stdout: scanJson, stderr: "", exitCode: 0, timedOut: false }) },
+    };
+    const res = await scan.run(ctx as never, { scope: "src" });
+    expect(res.status).toBe("pass");
+    const data = res.data as { receiptPath: string };
+    const receiptJson = written[data.receiptPath];
+    expect(typeof receiptJson).toBe("string");
+    const receipt = JSON.parse(receiptJson) as { inputs: { fileDigests: Record<string, string> } };
+    expect(receipt.inputs.fileDigests["src/a.ts"]).toBe(expectedDigest);
+    expect(receipt.inputs.fileDigests["src/a.ts"]).not.toBe(decodedDigest);
   });
 });

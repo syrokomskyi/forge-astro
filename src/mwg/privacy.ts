@@ -40,9 +40,11 @@ const EMAIL_LIKE = /[^\s@]+@[^\s@]+\.[^\s@]+/;
 const HOST_BOUNDARY = "(?:^|[\\s(\\[{<\"'`,;:])";
 const IPV4_LITERAL = new RegExp(HOST_BOUNDARY + "(?:\\d{1,3}\\.){3}\\d{1,3}(?=[\\s,.;:!?)\\]\"'`]|$)");
 const IPV6_LITERAL = new RegExp(HOST_BOUNDARY + "(?:\\[[0-9a-f:]+\\]|[0-9a-f]*(?::[0-9a-f]*){2,})(?=[\\s,.;:!?)\\]\"'`]|$)", "i");
-/* OBS-B-18: schemes after punctuation ((javascript:…) are exactly as
-   URL-like as after whitespace — same boundary class as domains/IPs. */
-const URI_SCHEME = new RegExp(HOST_BOUNDARY + "[a-z][a-z0-9+.-]{1,20}:[^\\s]", "i");
+/* OBS-B-18 round-13: RFC 3986 scheme syntax — one ALPHA char minimum —
+   refused at ANY non-alphanumeric boundary (negative lookbehind), covering
+   punctuation a whitelist boundary class would miss (e.g. "!javascript:x",
+   "a:bc"). Generic capability phrases never contain scheme-shaped colons. */
+const URI_SCHEME = new RegExp("(?<![A-Za-z0-9])[a-z][a-z0-9+.-]*:[^\\s]", "i");
 
 /** Guidance queries are generic capability phrases (2–5 words recommended).
    Anything shaped like a path, URL, or credential is refused before spawn. */

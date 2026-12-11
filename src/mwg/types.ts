@@ -39,8 +39,13 @@ export interface MwgReceipt {
   /** Verbatim operation inputs — transparency makes inputDigest recomputable
      and stale/mismatched evidence detectable at the gate (OBS-D-1). */
   inputs: Record<string, unknown>;
-  /** Workspace revision the receipt answers for when revision-bound (scan);
-     null for revision-independent operations. */
+  /** Episode binding (OBS-F-2): EVERY operation captures workspace HEAD —
+     search, retrieve, AND scan are episode-bound, and the gate admits only
+     receipts whose revision equals the current HEAD. null is valid ONLY for
+     operations where episode capture was impossible or a mid-operation race
+     downgraded evidence eligibility (EXECUTION_ERROR / failure-family
+     receipts, which never pass the gate anyway) — never for SUCCESS/NO_MATCH
+     evidence. */
   revision: string | null;
   /** repo-relative scope reference the receipt answers for (paths or task slug). */
   scopeRef: string;
