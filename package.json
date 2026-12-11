@@ -33,6 +33,7 @@
     "forge.plugin.yaml",
     "profiles",
     "skills",
+    "benchmarks",
     "README.md"
   ],
   "publishConfig": {

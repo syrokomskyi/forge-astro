@@ -31,6 +31,12 @@ export interface MwgReceipt {
   policyDigest: string;
   /** sha256 of canonical JSON of the operation inputs (query/ids/scope). */
   inputDigest: string;
+  /** Verbatim operation inputs — transparency makes inputDigest recomputable
+     and stale/mismatched evidence detectable at the gate (OBS-D-1). */
+  inputs: Record<string, unknown>;
+  /** Workspace revision the receipt answers for when revision-bound (scan);
+     null for revision-independent operations. */
+  revision: string | null;
   /** repo-relative scope reference the receipt answers for (paths or task slug). */
   scopeRef: string;
   status: MwgReceiptStatus;

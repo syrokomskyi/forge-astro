@@ -11,7 +11,7 @@ receipts never pass. NO_MATCH passes only with bounded-search evidence.
 */
 import { createHash } from "node:crypto";
 import type { PluginContext } from "@warpgogol/forge/sdk";
-import { canonicalJson, type MwgReceipt } from "./types.ts";
+import { canonicalJson, MWG_POLICY, MWG_PIN_VERSION, type MwgReceipt } from "./types.ts";
 
 export const RECEIPT_DIR = "docs/guidance/receipts";
 
@@ -68,6 +68,20 @@ export function validateReceiptContent(content: string, path: string): ReceiptVa
   if (!VALID_STATUSES.has(parsed["status"] as string)) problems.push(`unknown status: ${String(parsed["status"])}`);
   if (!Array.isArray(parsed["guideIds"])) problems.push("guideIds not an array");
   if (parsed["exitCode"] !== null && typeof parsed["exitCode"] !== "number") problems.push("exitCode neither number nor null");
+  /* OBS-D-1: identity + digest consistency — the gate re-derives every digest
+     it relies on. Wrong pin, wrong policy, foreign integrity shape, or an
+     inputDigest that does not recompute from the verbatim inputs is stale or
+     fabricated evidence and never passes. */
+  if (parsed["providerVersion"] !== MWG_PIN_VERSION) problems.push(`provider pin mismatch: ${String(parsed["providerVersion"])} !== ${MWG_PIN_VERSION}`);
+  if (typeof parsed["providerIntegrity"] !== "string" || !/^[0-9a-f]{64}$/.test(parsed["providerIntegrity"] as string)) problems.push("providerIntegrity not a sha256 hex digest");
+  const expectedPolicyDigest = sha256hex(canonicalJson(MWG_POLICY));
+  if (parsed["policyDigest"] !== expectedPolicyDigest) problems.push("policyDigest does not match the current policy — receipt is stale");
+  if (typeof parsed["inputs"] !== "object" || parsed["inputs"] === null) {
+    problems.push("verbatim inputs missing — inputDigest not recomputable");
+  } else {
+    const recomputed = sha256hex(canonicalJson({ operation: parsed["operation"], scopeRef: parsed["scopeRef"], inputs: parsed["inputs"] }));
+    if (parsed["inputDigest"] !== recomputed) problems.push("inputDigest does not recompute from verbatim inputs — evidence mismatch");
+  }
   const receipt = problems.length === 0 ? (parsed as unknown as MwgReceipt) : null;
   return { valid: problems.length === 0, path, problems, receipt };
 }
@@ -113,7 +127,34 @@ export async function validateScopeReceipts(ctx: PluginContext, scopeRef: string
     return { status: "fail", scopeRef, violations };
   }
   const successRetrieve = scoped.some((s) => s.receipt.operation === "retrieve" && s.receipt.status === "SUCCESS" && s.receipt.guideIds.length > 0);
-  const boundedNoMatch = scoped.some((s) => s.receipt.status === "NO_MATCH" && s.receipt.boundedSearchEvidence === true);
+  /* OBS-A-3: bounded-search evidence is DERIVED, never caller-declared — at
+     least two distinct same-scope NO_MATCH search receipts (distinct input
+     digests = distinct queries). */
+  const noMatchDigests = new Set(
+    scoped.filter((s) => s.receipt.operation === "search" && s.receipt.status === "NO_MATCH").map((s) => s.receipt.inputDigest),
+  );
+  const boundedNoMatch = noMatchDigests.size >= 2;
+  /* Revision freshness: revision-bound receipts (scan) must answer the
+     current workspace revision — a stale revision is stale evidence (DNA-5). */
+  let currentRevision: string | null = null;
+  try {
+    currentRevision = (await ctx.git.exec(["rev-parse", "HEAD"])).trim() || null;
+  } catch {
+    currentRevision = null;
+  }
+  if (currentRevision) {
+    for (const s of scoped) {
+      if (s.receipt.revision !== null && s.receipt.revision !== currentRevision) {
+        violations.push({
+          ruleId: "MWG-GATE-05",
+          message: `receipt ${s.path} answers revision ${s.receipt.revision.slice(0, 12)} but workspace is at ${currentRevision.slice(0, 12)} — stale evidence, re-run the operation`,
+          severity: "blocking",
+          file: s.path,
+        });
+      }
+    }
+    if (violations.length > 0) return { status: "fail", scopeRef, violations };
+  }
   if (!successRetrieve && !boundedNoMatch) {
     violations.push({
       ruleId: "MWG-GATE-04",

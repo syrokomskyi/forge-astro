@@ -17,12 +17,17 @@ export const command: CommandModule = {
   id: "astro.guidance.receipt.validate",
   scope: "workspace",
   description: "MWG receipt gate: scope must carry a passing guidance receipt",
+  flags: {
+    scope: { kind: "string", required: false, description: "scopeRef to validate (default: workspace)" },
+  },
+  reads: ["docs/guidance/receipts"],
+  writes: [],
   async run(ctx: PluginContext, args: Record<string, unknown>) {
     const scopeRef = typeof args["scope"] === "string" && args["scope"].length > 0 ? args["scope"] : "workspace";
     const result = await validateScopeReceipts(ctx, scopeRef);
     return result.status === "pass"
-      ? { status: "pass" as const, scopeRef }
-      : { status: "fail" as const, scopeRef, violations: result.violations };
+      ? { status: "pass" as const, data: { scopeRef } }
+      : { status: "fail" as const, violations: result.violations, data: { scopeRef } };
   },
 };
 export default command;

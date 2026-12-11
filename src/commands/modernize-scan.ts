@@ -19,6 +19,11 @@ export const command: CommandModule = {
   id: "astro.modernize.scan",
   scope: "workspace",
   description: "Modernization scan over pinned legacy-scan: advisory candidate register",
+  flags: {
+    scope: { kind: "string", required: true, description: "comma-separated workspace-relative authored-source paths" },
+  },
+  reads: ["node_modules/modern-web-guidance"],
+  writes: ["docs/guidance/receipts"],
   async run(ctx: PluginContext, args: Record<string, unknown>) {
     const rawScope = args["scope"];
     const scopeList = Array.isArray(rawScope) ? rawScope.filter((x): x is string => typeof x === "string") : typeof rawScope === "string" ? rawScope.split(",").map((s) => s.trim()).filter(Boolean) : [];
@@ -49,7 +54,8 @@ export const command: CommandModule = {
     const receipt = buildReceipt({
       operation: "legacy-scan",
       scopeRef,
-      inputs: { scope: [...decision.accepted].sort(), revision },
+      inputs: { scope: [...decision.accepted].sort() },
+      revision,
       status,
       exitCode: spawned.exitCode,
       durationMs: spawned.durationMs,
@@ -62,23 +68,24 @@ export const command: CommandModule = {
     if (status !== "SUCCESS" || !report) {
       return {
         status: "fail" as const,
-        receiptPath,
-        receiptStatus: status,
         violations: [{ ruleId: "MWG-SCAN-01", message: `scan did not produce valid output (${status}) — unavailability never masquerades as zero findings`, severity: "blocking" as const }],
+        data: { receiptPath, receiptStatus: status },
       };
     }
     return {
       status: "pass" as const,
-      receiptPath,
-      candidates,
-      coverage: {
-        scannedFileCount: report.scannedFileCount,
-        skippedFileCount: report.skippedFileCount,
-        activeRuleCount: report.activeRuleCount,
-        partialCoverage: report.partialCoverage,
-        refusedScope: decision.refused,
+      data: {
+        receiptPath,
+        candidates,
+        coverage: {
+          scannedFileCount: report.scannedFileCount,
+          skippedFileCount: report.skippedFileCount,
+          activeRuleCount: report.activeRuleCount,
+          partialCoverage: report.partialCoverage,
+          refusedScope: decision.refused,
+        },
+        note: "Candidates are advisory review items — zero candidates is not a quality pass; scanner catalog coverage is partial by design.",
       },
-      note: "Candidates are advisory review items — zero candidates is not a quality pass; scanner catalog coverage is partial by design.",
     };
   },
 };

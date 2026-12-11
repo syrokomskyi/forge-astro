@@ -27,13 +27,23 @@ function extOf(p: string): string {
 }
 
 /** Classify scan scope entries: accept authored-source files only; refuse
-   dependency/generated/secrets paths with named reasons. */
+   dependency/generated/secrets paths with named reasons. Scope is strictly
+   workspace-relative: absolute paths and `..` traversal are refused before
+   any filesystem interpretation (OBS-B-1). */
 export function classifyScope(paths: string[]): ScopeDecision {
   const accepted: string[] = [];
   const refused: Array<{ path: string; reason: string }> = [];
   for (const raw of paths) {
     const p = raw.replace(/\\/g, "/").replace(/^\.\//, "");
+    if (raw.startsWith("/") || /^[A-Za-z]:[\\/]/.test(raw)) {
+      refused.push({ path: raw, reason: "absolute path — scope must be workspace-relative" });
+      continue;
+    }
     const segments = p.split("/");
+    if (segments.includes("..")) {
+      refused.push({ path: raw, reason: "`..` traversal — scope must stay inside the workspace" });
+      continue;
+    }
     const blocked = segments.find((s) => REFUSED_SEGMENTS.has(s));
     if (blocked) {
       refused.push({ path: raw, reason: `excluded segment: ${blocked}` });

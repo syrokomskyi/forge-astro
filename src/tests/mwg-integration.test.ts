@@ -42,11 +42,35 @@ describe("real CLI output shapes (offline, no network)", () => {
     const r = resolveProvider();
     if (!r.ok || !r.binPath) return;
     const out = runBin(r.binPath, ["legacy-scan", "src/tests/__fixtures__/legacy-fixture.html", "--json"], MWG_POLICY.timeoutMs["legacy-scan"]);
-    /* The pin may emit zero-finding output or findings — either way the shape
-       must parse strictly or be honestly INVALID_OUTPUT, never partial. */
+    /* Strict contract: zero exit, parseable report — anything else is a
+       honest failure, never a skipped assertion (OBS-E-1). */
+    expect(out.exitCode).toBe(0);
     const report = parseScanOutput(out.stdout);
-    if (out.stdout.trim().startsWith("{")) {
-      expect(report).not.toBeNull();
-    }
+    expect(report).not.toBeNull();
+    expect(report!.scannedFileCount).toBeGreaterThanOrEqual(1);
+    expect(report!.activeRuleCount).toBeGreaterThan(0);
+  });
+
+  it("scan of a nonexistent path is never a silent zero-finding success", () => {
+    const r = resolveProvider();
+    if (!r.ok || !r.binPath) return;
+    const out = runBin(r.binPath, ["legacy-scan", "src/tests/__fixtures__/does-not-exist-xyz.html", "--json"], MWG_POLICY.timeoutMs["legacy-scan"]);
+    /* The pin's error shape (error field / nonzero exit / unparseable) must
+       surface as invalid output in every case — never as a clean scan. */
+    const report = parseScanOutput(out.stdout);
+    const isErrorShape = out.exitCode !== 0 || report === null || out.stdout.includes('"error"');
+    expect(isErrorShape).toBe(true);
+  });
+
+  it("retrieve of a real guide id produces content evidencing the id", () => {
+    const r = resolveProvider();
+    if (!r.ok || !r.binPath) return;
+    const out = runBin(r.binPath, ["retrieve", "dialog"], MWG_POLICY.timeoutMs.retrieve);
+    expect(out.exitCode).toBe(0);
+    expect(out.stdout.length).toBeGreaterThan(100);
+    const inline = out.stdout.includes("dialog");
+    const redirected = /saved to\s+\S*mwg-guide-[^\s]*\.md/.test(out.stdout);
+    expect(inline || redirected).toBe(true);
+    expect(/error|not found|unknown id/i.test(out.stdout.slice(0, 200))).toBe(false);
   });
 });

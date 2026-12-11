@@ -1,20 +1,21 @@
 ---
 name: astro-web-guidance
-description: Mandatory pre-edit web platform guidance workflow for web-capability tasks in Astro workspaces — search the pinned offline Modern Web Guidance catalog, retrieve guides, and leave a passing receipt before mutating web UI surfaces.
+description: Pre-edit web platform guidance for web-capability tasks in Astro workspaces — search/retrieve the pinned offline MWG catalog and leave a passing receipt before editing web UI.
+invocation: model
+category: shared
+concerns: code-mutation
+languagePolicy: ref(PREFERENCES.md)
+knowledge:
+  - receipt-contract.md
 triggerPhrases:
   - "implement a web ui feature"
   - "add a component to the astro site"
   - "modernize legacy markup"
   - "build a dialog"
   - "build a form"
-  - "style the page"
 notApplicableWhen:
   - "the change is backend-only, config-only, copy-only, or test-only — no web platform behavior is authored"
   - "the workspace is not an Astro site stack"
-concerns:
-  - web-platform-guidance
-  - modernization
-  - receipt-gating
 ---
 
 # astro-web-guidance

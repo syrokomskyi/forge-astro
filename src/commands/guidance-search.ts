@@ -18,6 +18,12 @@ export const command: CommandModule = {
   id: "astro.guidance.search",
   scope: "workspace",
   description: "Search pinned Modern Web Guidance offline; persist a logical receipt",
+  flags: {
+    query: { kind: "string", required: true, description: "generic 2-5 word capability phrase" },
+    scope: { kind: "string", required: false, description: "scopeRef the receipt answers for" },
+  },
+  reads: ["node_modules/modern-web-guidance"],
+  writes: ["docs/guidance/receipts"],
   async run(ctx: PluginContext, args: Record<string, unknown>) {
     const rawQuery = typeof args["query"] === "string" ? args["query"] : "";
     const scopeRef = typeof args["scope"] === "string" && args["scope"].length > 0 ? args["scope"] : "workspace";
@@ -43,14 +49,15 @@ export const command: CommandModule = {
       guideIds: hits?.map((h) => h.id) ?? [],
       errorCode: status === "SUCCESS" || status === "NO_MATCH" ? null : status,
       resolution,
-      boundedSearchEvidence: typeof args["boundedSearch"] === "boolean" ? args["boundedSearch"] : undefined,
     });
     const receiptPath = await persistReceipt(ctx, receipt);
     return {
       status: status === "INVALID_OUTPUT" || status === "TIMEOUT" ? ("fail" as const) : ("pass" as const),
-      hits: hits ?? [],
-      receiptPath,
-      receiptStatus: status,
+      data: {
+        hits: hits ?? [],
+        receiptPath,
+        receiptStatus: status,
+      },
     };
   },
 };

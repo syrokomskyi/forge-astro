@@ -18,6 +18,12 @@ export const command: CommandModule = {
   id: "astro.guidance.retrieve",
   scope: "workspace",
   description: "Retrieve pinned Modern Web Guidance guides offline; persist a logical receipt",
+  flags: {
+    ids: { kind: "string", required: true, description: "comma-separated guide ids from a prior search receipt" },
+    scope: { kind: "string", required: false, description: "scopeRef the receipt answers for" },
+  },
+  reads: ["node_modules/modern-web-guidance"],
+  writes: ["docs/guidance/receipts"],
   async run(ctx: PluginContext, args: Record<string, unknown>) {
     const idsRaw = args["ids"];
     const ids = Array.isArray(idsRaw) ? idsRaw.filter((x): x is string => typeof x === "string") : typeof idsRaw === "string" ? idsRaw.split(",").map((s) => s.trim()).filter(Boolean) : [];
@@ -40,7 +46,7 @@ export const command: CommandModule = {
     let guideContent: string | null = null;
     const tmpMatch = spawned.stdout.match(/(?:written to|saved to|file:)\s*(\S*mwg-guide-\S+)/i) ?? spawned.stdout.trim().match(/^(\/\S*mwg-guide-\S+)$/);
     if (tmpMatch) {
-      const tmp = readGuideTempFile(tmpMatch[1]!);
+      const tmp = await readGuideTempFile(ctx, tmpMatch[1]!);
       if (tmp) {
         guideContent = tmp.content;
         outputDigestSource = tmp.content;
@@ -49,7 +55,20 @@ export const command: CommandModule = {
       guideContent = spawned.stdout;
     }
     const errorLike = /error|not found|unknown id|usage:/i.test(spawned.stdout.slice(0, 400)) || /error/i.test(spawned.stderr.slice(0, 400));
-    const status = spawned.timedOut ? "TIMEOUT" : spawned.overlimit ? "INVALID_OUTPUT" : guideContent === null || errorLike ? "INVALID_OUTPUT" : "SUCCESS";
+    /* OBS-A-2: feature-gate failures map to POLICY_DENIED, and every requested
+       id must be evidenced in the retrieved content — a batch with a gated or
+       missing guide is never recorded as full SUCCESS. */
+    const gateLike = /origin[- ]trial|volatile|not enabled|requires.*(enable|opt)/i.test(spawned.stdout.slice(0, 1200)) || /origin[- ]trial|volatile/i.test(spawned.stderr.slice(0, 400));
+    const missingIds = guideContent !== null ? ids.filter((id) => !guideContent.includes(id)) : ids;
+    const status = spawned.timedOut
+      ? "TIMEOUT"
+      : spawned.overlimit
+        ? "INVALID_OUTPUT"
+        : gateLike
+          ? "POLICY_DENIED"
+          : guideContent === null || errorLike || missingIds.length > 0
+            ? "INVALID_OUTPUT"
+            : "SUCCESS";
     const receipt = buildReceipt({
       operation: "retrieve",
       scopeRef,
@@ -65,10 +84,13 @@ export const command: CommandModule = {
     const receiptPath = await persistReceipt(ctx, receipt);
     return {
       status: status === "SUCCESS" ? ("pass" as const) : ("fail" as const),
-      guideIds: receipt.guideIds,
-      receiptPath,
-      receiptStatus: status,
-      guidePreview: guideContent !== null ? guideContent.slice(0, 2000) : null,
+      data: {
+        guideIds: receipt.guideIds,
+        receiptPath,
+        receiptStatus: status,
+        missingIds,
+        guidePreview: guideContent !== null ? guideContent.slice(0, 2000) : null,
+      },
     };
   },
 };

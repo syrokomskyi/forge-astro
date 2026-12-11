@@ -61,7 +61,7 @@ describe("strict output parsing (pin exits 0 on errors)", () => {
   });
   it("scan output parses the pinned zero-finding shape as a valid empty scan", () => {
     const report = parseScanOutput(JSON.stringify({
-      targets: ["src"], totalFindings: 0, guides: [], activeRuleCount: 52, activeGuideCount: 38, scannedFileCount: 1,
+      targets: ["src"], totalFindings: 0, guides: [], activeRuleCount: 52, activeGuideCount: 38, scannedFileCount: 1, skippedFileCount: 0,
       note: "No legacy patterns found",
     }));
     expect(report).not.toBeNull();
@@ -72,7 +72,7 @@ describe("strict output parsing (pin exits 0 on errors)", () => {
   });
   it("scan output normalizes nested findings from guides[].rules[].findings[]", () => {
     const report = parseScanOutput(JSON.stringify({
-      targets: ["src"], totalFindings: 1, activeRuleCount: 52, activeGuideCount: 38, scannedFileCount: 3,
+      targets: ["src"], totalFindings: 1, activeRuleCount: 52, activeGuideCount: 38, scannedFileCount: 3, skippedFileCount: 0,
       guides: [{ guideId: "logical-properties", count: 1, rules: [{ ruleId: "physical-margin", count: 1, findings: [{ file: "src/a.css", line: 3, message: "use margin-inline-start", lineContent: "margin-left: 2rem;" }] }] }],
     }));
     expect(report).not.toBeNull();
@@ -84,13 +84,14 @@ describe("strict output parsing (pin exits 0 on errors)", () => {
   });
   it("scan output with malformed nested structure is invalid", () => {
     expect(parseScanOutput('{"targets":[],"totalFindings":0,"guides":[{}],"activeRuleCount":1,"scannedFileCount":1}')).toBeNull();
+    expect(parseScanOutput('{"targets":[],"totalFindings":0,"guides":[],"activeRuleCount":1,"scannedFileCount":1}')).toBeNull();
     expect(parseScanOutput('{"findings": {}}')).toBeNull();
     expect(parseScanOutput("scan complete")).toBeNull();
   });
 });
 
 describe("receipt construction", () => {
-  const resolution: ProviderResolution = { ok: true, binPath: "/x", version: "1.0.4", integrity: "abc", error: null };
+  const resolution: ProviderResolution = { ok: true, binPath: "/x", version: "1.0.4", integrity: "a".repeat(64), error: null };
   it("digests are stable for identical inputs regardless of key order", () => {
     const a = buildReceipt({ operation: "search", scopeRef: "s", inputs: { query: "q" }, status: "SUCCESS", exitCode: 0, durationMs: 5, stdout: "out", guideIds: ["g"], errorCode: null, resolution });
     const b = buildReceipt({ operation: "search", scopeRef: "s", inputs: { query: "q" }, status: "SUCCESS", exitCode: 0, durationMs: 5, stdout: "out", guideIds: ["g"], errorCode: null, resolution });
@@ -112,7 +113,7 @@ describe("receipt content validation (fail-closed)", () => {
   const good = buildReceipt({
     operation: "retrieve", scopeRef: "src/pages", inputs: { ids: ["x"] }, status: "SUCCESS",
     exitCode: 0, durationMs: 3, stdout: "body", guideIds: ["x"], errorCode: null,
-    resolution: { ok: true, binPath: "/x", version: "1.0.4", integrity: "i", error: null },
+    resolution: { ok: true, binPath: "/x", version: "1.0.4", integrity: "a".repeat(64), error: null },
   });
   it("a well-formed receipt validates", () => {
     const v = validateReceiptContent(JSON.stringify(good), "r.json");

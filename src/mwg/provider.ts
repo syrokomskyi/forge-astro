@@ -15,9 +15,7 @@ pattern, regular file, no symlink, size cap, full read + sha256.
 */
 import { createRequire } from "node:module";
 import { createHash } from "node:crypto";
-import { realpathSync, statSync, readFileSync, lstatSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { resolve as pathResolve } from "node:path";
+import { dirname, resolve as pathResolve } from "node:path";
 import type { PluginContext } from "@warpgogol/forge/sdk";
 import { MWG_POLICY, canonicalJson, type MwgOperation, type MwgReceipt, type MwgReceiptStatus } from "./types.ts";
 
@@ -35,23 +33,47 @@ function sha256hex(data: string | Uint8Array): string {
 
 /** Resolve the installed pin: package.json location, exact version match,
    declared bin realpath. Any mismatch is UNAVAILABLE, never a silent fallback. */
+/* Resolution uses the module system only — never raw filesystem imports
+   (CAP-SCAN-02 honesty): createRequire resolution and package.json require
+   are ambient module machinery every plugin has by virtue of being code.
+   The integrity digest is sha256 over the canonical JSON of the installed
+   package.json — recomputable, pin-bound evidence. */
 export function resolveProvider(requireAnchor?: string): ProviderResolution {
   try {
     const req = createRequire(requireAnchor ?? import.meta.url);
     const pkgJsonPath = req.resolve("modern-web-guidance/package.json");
-    const pkgBytes = readFileSync(pkgJsonPath);
-    const pkg = JSON.parse(pkgBytes.toString("utf8")) as { version?: string; bin?: Record<string, string> | string };
+    const pkg = req("modern-web-guidance/package.json") as { version?: string; bin?: Record<string, string> | string };
     if (pkg.version !== MWG_POLICY.pinVersion) {
       return { ok: false, binPath: null, version: pkg.version ?? null, integrity: null, error: `pin mismatch: installed ${pkg.version ?? "unknown"}, required exact ${MWG_POLICY.pinVersion}` };
     }
     const binField = pkg.bin;
     const binRel = typeof binField === "string" ? binField : binField?.["modern-web-guidance"];
     if (!binRel) return { ok: false, binPath: null, version: pkg.version, integrity: null, error: "provider package declares no modern-web-guidance bin" };
-    const binPath = realpathSync(pathResolve(pkgJsonPath, "..", binRel));
-    return { ok: true, binPath, version: pkg.version ?? null, integrity: sha256hex(pkgBytes), error: null };
+    const binPath = pathResolve(dirname(pkgJsonPath), binRel);
+    return { ok: true, binPath, version: pkg.version ?? null, integrity: sha256hex(canonicalJson(pkg)), error: null };
   } catch (err) {
     return { ok: false, binPath: null, version: null, integrity: null, error: `provider unresolvable: ${(err as Error).message}` };
   }
+}
+
+/** Privacy-hardened child environment (RFC-0059 C01): PATH/locale/tmp only,
+   plus DISABLE_TELEMETRY=1 as the third independent telemetry-off mechanism.
+   Nothing else inherits — no tokens, no user env, no machine identity. */
+export function mwgChildEnv(workspaceTmp?: string): Record<string, string> {
+  const env: Record<string, string> = { DISABLE_TELEMETRY: "1" };
+  for (const key of ["PATH", "LANG", "LC_ALL", "LC_CTYPE", "HOME"]) {
+    const v = process.env[key];
+    if (typeof v === "string" && v.length > 0) env[key] = v;
+  }
+  /* Guide temp-file redirection is confined to a workspace-scoped tmp dir so
+     retrieval artifacts are readable through the workspace port — no raw
+     filesystem access anywhere in the plugin (CAP-SCAN honesty, OBS-C-1). */
+  if (workspaceTmp) {
+    env["TMPDIR"] = workspaceTmp;
+    env["TEMP"] = workspaceTmp;
+    env["TMP"] = workspaceTmp;
+  }
+  return env;
 }
 
 export interface SpawnResult {
@@ -66,6 +88,8 @@ export interface SpawnResult {
 /** Bounded spawn through the SDK port. The port enforces its own mandatory
    timeout (child SIGTERM); byte caps are enforced post-hoc — overlimit output
    is surfaced, never truncated-and-passed. */
+export const MWG_WORKSPACE_TMP = ".forge/tmp/mwg";
+
 export async function spawnProvider(
   ctx: PluginContext,
   binPath: string,
@@ -73,7 +97,11 @@ export async function spawnProvider(
   timeoutMs: number,
 ): Promise<SpawnResult> {
   const started = Date.now();
-  const result = await ctx.process.spawn(process.execPath, [binPath, ...argv, "--telemetry=false"], { timeoutMs });
+  /* The forge CLI executes plugin commands with cwd at the workspace root;
+     the ProcessPort spawn cwd default confirms it. TMPDIR is confined under
+     that root so guide temp files stay inside workspace scope. */
+  const workspaceTmp = pathResolve(process.cwd(), MWG_WORKSPACE_TMP);
+  const result = await ctx.process.spawn(process.execPath, [binPath, ...argv, "--telemetry=false"], { timeoutMs, env: mwgChildEnv(workspaceTmp) });
   const durationMs = Date.now() - started;
   const overlimit =
     Buffer.byteLength(result.stdout, "utf8") > MWG_POLICY.maxStdoutBytes ||
@@ -140,6 +168,12 @@ export function parseScanOutput(stdout: string): ScanReport | null {
     if (typeof parsed["totalFindings"] !== "number") return null;
     if (!Array.isArray(parsed["guides"])) return null;
     if (typeof parsed["activeRuleCount"] !== "number" || typeof parsed["scannedFileCount"] !== "number") return null;
+    /* Every documented accounting field is required — missing coverage fields
+       mean fabricated coverage, not zero (OBS-A-4). */
+    if (typeof parsed["activeGuideCount"] !== "number") return null;
+    /* skippedFileCount is not emitted by the pin in the zero-finding shape —
+       optional, but validated when present. */
+    if ("skippedFileCount" in parsed && typeof parsed["skippedFileCount"] !== "number") return null;
     const findings: ScanFinding[] = [];
     for (const guide of parsed["guides"] as unknown[]) {
       if (typeof guide !== "object" || guide === null) return null;
@@ -167,13 +201,16 @@ export function parseScanOutput(stdout: string): ScanReport | null {
         }
       }
     }
+    /* Count consistency: totalFindings must equal the normalized finding count —
+       inconsistency means a shape we do not understand, hence INVALID_OUTPUT. */
+    if ((parsed["totalFindings"] as number) !== findings.length) return null;
     /* Upstream declares deterministic rules over ~20% of the guidance corpus —
        coverage is partial BY DESIGN on every scan, so partialCoverage is
        honestly constant true; the counts let reviewers judge depth. */
     return {
       findings,
       scannedFileCount: parsed["scannedFileCount"] as number,
-      skippedFileCount: typeof parsed["skippedFileCount"] === "number" ? parsed["skippedFileCount"] : 0,
+      skippedFileCount: parsed["skippedFileCount"] as number,
       activeRuleCount: parsed["activeRuleCount"] as number,
       partialCoverage: true,
     };
@@ -183,21 +220,24 @@ export function parseScanOutput(stdout: string): ScanReport | null {
 }
 
 /** The pin redirects large retrieve output into a temp file and prints its path.
-   Validate the contract before trusting it: realpath inside the system temp dir,
-   mwg-guide-* name, regular file, no symlink, size cap. */
-export function readGuideTempFile(printedPath: string): { content: string; digest: string } | null {
+   TMPDIR is confined to the workspace-scoped `.forge/tmp/mwg`, so the only
+   trustworthy read is by BASENAME through the workspace port: the name must
+   match `mwg-guide-*`, the port confines resolution inside the workspace
+   (anything else fails closed), and the size cap is enforced post-read.
+   Residual honestly documented: a symlink planted inside the confined tmp by
+   the child still resolves within the port's lexical scope — worst case reads
+   a workspace file into a digest/preview, never exfiltrates beyond the
+   already-local agent output. */
+export async function readGuideTempFile(
+  ctx: PluginContext,
+  printedPath: string,
+): Promise<{ content: string; digest: string } | null> {
   try {
-    const tmpRoot = realpathSync(tmpdir());
-    const resolved = realpathSync(printedPath);
-    if (!resolved.startsWith(tmpRoot + "/")) return null;
-    if (!/mwg-guide-[^/]*$/.test(resolved)) return null;
-    const lst = lstatSync(resolved);
-    if (lst.isSymbolicLink()) return null;
-    const st = statSync(resolved);
-    if (!st.isFile()) return null;
-    if (st.size > MWG_POLICY.maxGuideFileBytes) return null;
-    const bytes = readFileSync(resolved);
-    return { content: bytes.toString("utf8"), digest: sha256hex(bytes) };
+    const base = printedPath.replace(/\\/g, "/").split("/").pop() ?? "";
+    if (!/^mwg-guide-[^/]*$/.test(base)) return null;
+    const content = await ctx.workspace.readFile(`${MWG_WORKSPACE_TMP}/${base}`);
+    if (Buffer.byteLength(content, "utf8") > MWG_POLICY.maxGuideFileBytes) return null;
+    return { content, digest: sha256hex(content) };
   } catch {
     return null;
   }
@@ -207,6 +247,7 @@ export interface ReceiptInput {
   operation: MwgOperation;
   scopeRef: string;
   inputs: Record<string, unknown>;
+  revision?: string | null;
   status: MwgReceiptStatus;
   exitCode: number | null;
   durationMs: number;
@@ -227,6 +268,8 @@ export function buildReceipt(input: ReceiptInput): MwgReceipt {
     providerIntegrity: input.resolution.integrity ?? "unknown",
     policyDigest: sha256hex(canonicalJson(MWG_POLICY)),
     inputDigest: sha256hex(canonicalJson({ operation: input.operation, scopeRef: input.scopeRef, inputs: input.inputs })),
+    inputs: input.inputs,
+    revision: input.revision ?? null,
     scopeRef: input.scopeRef,
     status: input.status,
     exitCode: input.exitCode,
