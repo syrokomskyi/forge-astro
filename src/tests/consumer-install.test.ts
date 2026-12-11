@@ -45,12 +45,23 @@ describe("packed artifact executes in a clean consumer install", () => {
         readFile: async (p: string) => rf(join(consumer, p), "utf8"),
         readFileBytes: async (p: string) => new Uint8Array(rf(join(consumer, p))),
         readFileBytesNoFollow: async (p: string) => new Uint8Array(rf(join(consumer, p))),
+        writeFileBytesExclusive: async (p: string, content: Uint8Array) => {
+          const { writeFileSync, mkdirSync } = await import("node:fs");
+          const { dirname } = await import("node:path");
+          mkdirSync(dirname(join(consumer, p)), { recursive: true });
+          writeFileSync(join(consumer, p), content, { flag: "wx" });
+        },
         writeFile: async () => {},
         exists: async (p: string) => existsSync(join(consumer, p)),
         list: async (d: string) => rd(join(consumer, d)),
         readdir: async (d: string) => {
           const { readdirSync } = await import("node:fs");
           return readdirSync(join(consumer, d), { withFileTypes: true }).map((x) => ({ name: x.name, isFile: x.isFile(), isDirectory: x.isDirectory() }));
+        },
+        readdirBounded: async (d: string, maxEntries: number) => {
+          const { readdirSync } = await import("node:fs");
+          const all = readdirSync(join(consumer, d), { withFileTypes: true }).map((x) => ({ name: x.name, isFile: x.isFile(), isDirectory: x.isDirectory() }));
+          return { entries: all.slice(0, maxEntries), truncated: all.length > maxEntries };
         },
         lstat: async (p: string) => {
           const { lstatSync } = await import("node:fs");
@@ -106,6 +117,11 @@ describe("packed artifact executes in a clean consumer install", () => {
           const { readdirSync } = await import("node:fs");
           return readdirSync(join(consumer, d), { withFileTypes: true }).map((x) => ({ name: x.name, isFile: x.isFile(), isDirectory: x.isDirectory() }));
         },
+        readdirBounded: async (d: string, maxEntries: number) => {
+          const { readdirSync } = await import("node:fs");
+          const all = readdirSync(join(consumer, d), { withFileTypes: true }).map((x) => ({ name: x.name, isFile: x.isFile(), isDirectory: x.isDirectory() }));
+          return { entries: all.slice(0, maxEntries), truncated: all.length > maxEntries };
+        },
         lstat: async (p: string) => {
           const { lstatSync } = await import("node:fs");
           const st = lstatSync(join(consumer, p));
@@ -154,12 +170,23 @@ describe("packed artifact executes in a clean consumer install", () => {
         readFile: async (p: string) => rf(join(consumer, p), "utf8"),
         readFileBytes: async (p: string) => new Uint8Array(rf(join(consumer, p))),
         readFileBytesNoFollow: async (p: string) => new Uint8Array(rf(join(consumer, p))),
+        writeFileBytesExclusive: async (p: string, content: Uint8Array) => {
+          const { writeFileSync, mkdirSync } = await import("node:fs");
+          const { dirname } = await import("node:path");
+          mkdirSync(dirname(join(consumer, p)), { recursive: true });
+          writeFileSync(join(consumer, p), content, { flag: "wx" });
+        },
         writeFile: async () => {},
         exists: async (p: string) => existsSync(join(consumer, p)),
         list: async (d: string) => rd(join(consumer, d)),
         readdir: async (d: string) => {
           const { readdirSync } = await import("node:fs");
           return readdirSync(join(consumer, d), { withFileTypes: true }).map((x) => ({ name: x.name, isFile: x.isFile(), isDirectory: x.isDirectory() }));
+        },
+        readdirBounded: async (d: string, maxEntries: number) => {
+          const { readdirSync } = await import("node:fs");
+          const all = readdirSync(join(consumer, d), { withFileTypes: true }).map((x) => ({ name: x.name, isFile: x.isFile(), isDirectory: x.isDirectory() }));
+          return { entries: all.slice(0, maxEntries), truncated: all.length > maxEntries };
         },
         lstat: async (p: string) => {
           const { lstatSync } = await import("node:fs");
@@ -275,6 +302,12 @@ describe("packed artifact executes in a clean consumer install", () => {
         readFile: async (p: string) => readFileSync(join(consumer, p), "utf8"),
         readFileBytes: async (p: string) => new Uint8Array(readFileSync(join(consumer, p))),
         readFileBytesNoFollow: async (p: string) => new Uint8Array(readFileSync(join(consumer, p))),
+        writeFileBytesExclusive: async (p: string, content: Uint8Array) => {
+          const { writeFileSync, mkdirSync } = await import("node:fs");
+          const { dirname } = await import("node:path");
+          mkdirSync(dirname(join(consumer, p)), { recursive: true });
+          writeFileSync(join(consumer, p), content, { flag: "wx" });
+        },
         writeFile: async (p: string, c: string) => {
           const { mkdirSync: md } = await import("node:fs");
           md(join(consumer, p, ".."), { recursive: true });
@@ -283,6 +316,10 @@ describe("packed artifact executes in a clean consumer install", () => {
         exists: async (p: string) => existsSync(join(consumer, p)),
         list: async (d: string) => readdirSync(join(consumer, d)),
         readdir: async (d: string) => readdirSync(join(consumer, d), { withFileTypes: true }).map((e) => ({ name: e.name, isFile: e.isFile(), isDirectory: e.isDirectory() })),
+        readdirBounded: async (d: string, maxEntries: number) => {
+          const all = readdirSync(join(consumer, d), { withFileTypes: true }).map((e) => ({ name: e.name, isFile: e.isFile(), isDirectory: e.isDirectory() }));
+          return { entries: all.slice(0, maxEntries), truncated: all.length > maxEntries };
+        },
         lstat: async (p: string) => {
           const st = lstatSync(join(consumer, p));
           return { size: st.size, mtimeMs: st.mtimeMs, isDirectory: st.isDirectory(), isSymbolicLink: st.isSymbolicLink(), isFile: st.isFile() };

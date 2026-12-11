@@ -1365,6 +1365,88 @@ describe("round-20 regressions: honest gate reads and expansion classification",
     expect(out.files).toContain("src/a.astro");
   });
 
+  it("a pre-planted symlinked .keep marker refuses the provider invocation before spawn (OBS-B-36/E-22)", async () => {
+    const { spawnProvider } = await import("../mwg/provider.ts");
+    /* sentinel OUTSIDE the workspace the symlink points at — proof it stays intact */
+    const { mkdtempSync, writeFileSync, readFileSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const scratch = mkdtempSync(join(tmpdir(), "mwg-keep-"));
+    const sentinel = join(scratch, "sentinel.txt");
+    writeFileSync(sentinel, "must survive");
+    /* harness: .keep is symlink-shaped; exclusive create exists and correctly
+       refuses pre-existing destinations without write-through */
+    const files: Record<string, string> = {};
+    let spawned = false;
+    const h = {
+      paths: { root: () => "/" },
+      workspace: {
+        writeFileBytesExclusive: async (p: string) => {
+          if (p.endsWith(".keep")) throw new Error("EEXIST — pre-planted");
+          files[p] = "";
+        },
+        lstat: async (p: string) => {
+          if (p.endsWith(".keep")) return { isSymbolicLink: true, isFile: false, isDirectory: false };
+          return { isSymbolicLink: false, isFile: false, isDirectory: true };
+        },
+        readlink: async () => { throw new Error("not a link"); },
+        exists: async () => false,
+        readFile: async () => { throw new Error("missing"); },
+        readFileBytes: async (p: string) => {
+          const { readFileSync: rf } = await import("node:fs");
+          return new Uint8Array(rf("/" + p));
+        },
+        readdir: async (dir: string) => realFsFallback.readdir(dir),
+        readdirBounded: async (dir: string, maxEntries: number) => realFsFallback.readdirBounded(dir, maxEntries),
+      },
+      git: { exec: async () => "4".repeat(40) + "\n" },
+      env: { get: () => undefined },
+      process: {
+        spawn: async () => { spawned = true; return { stdout: "{}", stderr: "", exitCode: 0, timedOut: false }; },
+      },
+    };
+    const out = await spawnProvider(h as never, ["search", "--json", "modal"], "/dev/null/bin.mjs", 5000, undefined);
+    /* the invocation must refuse BEFORE spawn and the sentinel stays intact */
+    expect(out.refused).toBeTruthy();
+    expect(spawned).toBe(false);
+    expect(readFileSync(sentinel, "utf8")).toBe("must survive");
+  });
+
+  it("the bounded enumeration contract stops consumption at the cap (OBS-E-21)", async () => {
+    /* the streaming contract: consumption is recorded and never exceeds the cap —
+       the production SDK port enforces this host-side; the double pins the shape */
+    const { mkdtempSync, writeFileSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const dir = mkdtempSync(join(tmpdir(), "mwg-bounded-"));
+    for (let i = 0; i < 5; i++) writeFileSync(join(dir, `f${i}.txt`), "x");
+    /* harness convention: paths pass through "/" + dir — strip the leading slash */
+    const result = await realFsFallback.readdirBounded(dir.replace(/^\//, ""), 2);
+    expect(result.entries.length).toBeLessThanOrEqual(2);
+    expect(realFsFallback.lastConsumedCount).toBeLessThanOrEqual(2);
+    if (result.truncated) {
+      expect(realFsFallback.lastConsumedCount).toBe(2);
+    }
+  });
+
+  it("over-cap explicit file scopes truncate instead of staging oversized inputs (OBS-A-32/E-22)", async () => {
+    const { expandScopeEntries } = await import("../mwg/scan.ts");
+    /* 2001 explicit files, all regular, all scannable — the cap is 2000 */
+    const entries = Array.from({ length: 2001 }, (_, i) => `src/f${i}.ts`);
+    const io = {
+      readdir: async () => [],
+      readdirBounded: async () => ({ entries: [], truncated: false }),
+      lstat: async (p: string) => {
+        if (p === "src") return { isSymbolicLink: false, isFile: false, isDirectory: true };
+        return { isSymbolicLink: false, isFile: true, isDirectory: false };
+      },
+      readlink: async () => { throw new Error("not a link"); },
+    };
+    const out = await expandScopeEntries(entries, io as never);
+    expect(out.truncated).toBe(true);
+    expect(out.files.length).toBeLessThanOrEqual(2000);
+  });
+
   it("a symlinked receipts-directory ancestor fails the gate closed, never validates external bytes (OBS-B-31/E-19)", async () => {
     const { validateScopeReceipts } = await import("../mwg/receipt.ts");
     const HEAD = "3".repeat(40);

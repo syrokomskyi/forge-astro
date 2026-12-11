@@ -14,6 +14,7 @@ import { createHash } from "node:crypto";
 import type { PluginContext } from "@warpgogol/forge/sdk";
 import { canonicalJson, MWG_POLICY, MWG_PIN_VERSION, type MwgReceipt } from "./types.ts";
 import { resolveProvider, bindProviderIntegrity } from "./provider.ts";
+import { classifyScope } from "./scan.js";
 
 export const RECEIPT_DIR = "docs/guidance/receipts";
 
@@ -460,6 +461,20 @@ export async function validateScopeReceipts(ctx: PluginContext, scopeRef: string
       if (typeof fd === "object" && fd !== null && !Array.isArray(fd)) {
         for (const [f, expected] of Object.entries(fd as Record<string, unknown>)) {
           if (typeof expected !== "string") continue;
+          /* OBS-B-37: a receipt's fileDigests must never steer the gate into
+             reading excluded workspace files (.env and friends). Validate the
+             path against the scan scope rules BEFORE any read — a receipt
+             carrying excludable paths is tamper-shaped evidence and blocks. */
+          const scopeCheck = classifyScope([f]);
+          if (scopeCheck.accepted.length === 0) {
+            violations.push({
+              ruleId: "MWG-GATE-10",
+              message: `scan receipt ${s.path}: fileDigests path ${f} violates scan scope rules — a valid scan could never have staged it; receipt rejected before any file read`,
+              severity: "blocking",
+              file: s.path,
+            });
+            continue;
+          }
           /* OBS-D-8: byte-exact reverification — decoded-string digests
              would miss byte-level changes that decode identically. */
           let current: string | null = null;
