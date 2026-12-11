@@ -154,10 +154,34 @@ export const command: CommandModule = {
     const stagedToOriginal = new Map<string, string>();
     const stagedFiles: string[] = [];
     let stagingFailed = false;
+    /* OBS-B-27 round-18: the ancestor chain is re-validated immediately before
+       EVERY write, narrowing the swap-and-escape window to the microseconds of
+       one port write. Pure userland cannot close it entirely — writeFileBytes
+       follows symlinks and Node exposes no dirfd-pinned exclusive create; the
+       post-write no-follow digest verification below additionally guarantees
+       redirected bytes are never SCANNED. Documented residual, narrowest
+       feasible without a native primitive. */
+    const stageAncestors = [".forge", ".forge/tmp", ".forge/tmp/mwg", ".forge/tmp/mwg/scan-stage", STAGE_DIR];
+    const stageChainStillClean = async (): Promise<boolean> => {
+      for (const rel of stageAncestors) {
+        try {
+          const st = await ctx.workspace.lstat(rel);
+          if (st.isSymbolicLink) return false;
+          if (!st.isDirectory && rel !== STAGE_DIR) return false;
+        } catch {
+          /* missing — created as a real directory by the write itself */
+        }
+      }
+      return true;
+    };
     for (let i = 0; i < expansion.files.length; i++) {
       const original = expansion.files[i]!;
       const staged = `${STAGE_DIR}/${i}${extOf(original)}`;
       try {
+        if (!(await stageChainStillClean())) {
+          stagingFailed = true;
+          break;
+        }
         await ctx.workspace.writeFileBytes(staged, fileBytes.get(original)!);
       } catch {
         stagingFailed = true;

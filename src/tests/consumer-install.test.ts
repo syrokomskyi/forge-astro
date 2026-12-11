@@ -48,6 +48,19 @@ describe("packed artifact executes in a clean consumer install", () => {
         writeFile: async () => {},
         exists: async (p: string) => existsSync(join(consumer, p)),
         list: async (d: string) => rd(join(consumer, d)),
+        readdir: async (d: string) => {
+          const { readdirSync } = await import("node:fs");
+          return readdirSync(join(consumer, d), { withFileTypes: true }).map((x) => ({ name: x.name, isFile: x.isFile(), isDirectory: x.isDirectory() }));
+        },
+        lstat: async (p: string) => {
+          const { lstatSync } = await import("node:fs");
+          const st = lstatSync(join(consumer, p));
+          return { isSymbolicLink: st.isSymbolicLink(), isFile: st.isFile(), isDirectory: st.isDirectory(), size: st.size, mtimeMs: st.mtimeMs };
+        },
+        readlink: async (p: string) => {
+          const { readlinkSync } = await import("node:fs");
+          return readlinkSync(join(consumer, p), "utf8") as string;
+        },
       },
       git: { exec: async () => { throw new Error("no git in consumer smoke"); } },
     };
@@ -73,17 +86,42 @@ describe("packed artifact executes in a clean consumer install", () => {
        provider integrity recomputed exactly as the provider derives it. */
     const { createHash } = await import("node:crypto");
     const { canonicalJson, MWG_POLICY } = await import("../mwg/types.ts");
-    const pkgJson = JSON.parse(readFileSync(join(consumer, "node_modules", "modern-web-guidance", "package.json"), "utf8")) as Record<string, unknown>;
     /* OBS-B-10: the receipt must carry the EXECUTABLE-BOUND integrity exactly
        as the production binder derives it — pkg digest plus the digests of
        every executable the pin spawns. */
-    const pinExecDir = join(consumer, "node_modules", "modern-web-guidance", "skills", "modern-web-guidance");
-    const executables: Record<string, string> = {};
-    for (const exe of ["modern-web.mjs", "search.mjs", "legacy-scan.mjs"]) {
-      executables[exe] = createHash("sha256").update(readFileSync(join(pinExecDir, exe), "utf8")).digest("hex");
-    }
-    const pkgDigest = createHash("sha256").update(canonicalJson(pkgJson)).digest("hex");
-    const integrity = createHash("sha256").update(canonicalJson({ pkg: pkgDigest, executables })).digest("hex");
+    /* OBS-E-18: the receipt integrity must derive through the PRODUCTION
+       binding logic of the packed artifact itself — including the complete
+       asset enumeration — never a handcrafted copy that drifts stale. The
+       packed provider module resolves the consumer's own pin through
+       createRequire anchoring, exactly as it does in a real activation. */
+    const providerMod = await import(join(consumer, "node_modules", "@warpgogol", "forge-astro", "dist", "mwg", "provider.js")) as {
+      resolveProvider: () => { ok: boolean; integrity: string | null; error: string | null };
+      bindProviderIntegrity: (ctx: unknown, res: { ok: boolean; integrity: string | null }) => Promise<boolean>;
+    };
+    const bindHarness = {
+      paths: { root: () => consumer },
+      workspace: {
+        readFileBytes: async (p: string) => new Uint8Array(readFileSync(join(consumer, p))),
+        readdir: async (d: string) => {
+          const { readdirSync } = await import("node:fs");
+          return readdirSync(join(consumer, d), { withFileTypes: true }).map((x) => ({ name: x.name, isFile: x.isFile(), isDirectory: x.isDirectory() }));
+        },
+        lstat: async (p: string) => {
+          const { lstatSync } = await import("node:fs");
+          const st = lstatSync(join(consumer, p));
+          return { isSymbolicLink: st.isSymbolicLink(), isFile: st.isFile(), isDirectory: st.isDirectory(), size: st.size, mtimeMs: st.mtimeMs };
+        },
+        readlink: async (p: string) => {
+          const { readlinkSync } = await import("node:fs");
+          return readlinkSync(join(consumer, p), "utf8") as string;
+        },
+      },
+    };
+    const resolution = providerMod.resolveProvider();
+    expect(resolution.ok, `packed provider unresolvable: ${resolution.error}`).toBe(true);
+    expect(await providerMod.bindProviderIntegrity(bindHarness, resolution as never)).toBe(true);
+    const integrity = resolution.integrity as string;
+    expect(typeof integrity).toBe("string");
     const receipt: Record<string, unknown> = {
       schema: "forge-astro:mwg-receipt/v1",
       operation: "retrieve",
@@ -119,6 +157,19 @@ describe("packed artifact executes in a clean consumer install", () => {
         writeFile: async () => {},
         exists: async (p: string) => existsSync(join(consumer, p)),
         list: async (d: string) => rd(join(consumer, d)),
+        readdir: async (d: string) => {
+          const { readdirSync } = await import("node:fs");
+          return readdirSync(join(consumer, d), { withFileTypes: true }).map((x) => ({ name: x.name, isFile: x.isFile(), isDirectory: x.isDirectory() }));
+        },
+        lstat: async (p: string) => {
+          const { lstatSync } = await import("node:fs");
+          const st = lstatSync(join(consumer, p));
+          return { isSymbolicLink: st.isSymbolicLink(), isFile: st.isFile(), isDirectory: st.isDirectory(), size: st.size, mtimeMs: st.mtimeMs };
+        },
+        readlink: async (p: string) => {
+          const { readlinkSync } = await import("node:fs");
+          return readlinkSync(join(consumer, p), "utf8") as string;
+        },
       },
       git: {
         exec: async (args: string[]) => execFileSync("git", args, { cwd: consumer, encoding: "utf8", timeout: 30000 }),

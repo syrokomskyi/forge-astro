@@ -96,9 +96,26 @@ export async function persistOutputEvidence(ctx: PluginContext, output: string):
      the operation report success while the gate later rejects the evidence.
      Existing bytes must re-digest to the path's own address, else fail loud. */
   if (await ctx.workspace.exists(rel)) {
+    /* OBS-B-28 round-18: the early-return path is evidence acceptance too —
+       exists/readFile follow symlinked ancestors, so matching EXTERNAL bytes
+       behind a redirected docs chain would be accepted as repo-relative
+       evidence without ever touching hardenedEvidenceWrite. The ancestors are
+       validated first and the existing bytes read through the no-follow
+       primitive — acceptance then binds the workspace file, not a redirect. */
+    const dir = rel.split("/").slice(0, -1).join("/");
+    const ancestors: string[] = [];
+    const segs = dir.split("/");
+    for (let i = 1; i <= segs.length; i++) ancestors.push(segs.slice(0, i).join("/"));
+    if (!(await ancestorsSymlinkFree(ctx, ancestors))) {
+      throw new Error(`evidence ${rel} ancestor chain carries a symlink — acceptance would bind redirected bytes, refusing`);
+    }
     let existing: string | null = null;
     try {
-      existing = await ctx.workspace.readFile(rel);
+      if (typeof ctx.workspace.readFileBytesNoFollow === "function") {
+        existing = Buffer.from(await ctx.workspace.readFileBytesNoFollow(rel)).toString("utf8");
+      } else {
+        existing = await ctx.workspace.readFile(rel);
+      }
     } catch {
       existing = null;
     }
@@ -119,9 +136,20 @@ export async function persistReceipt(ctx: PluginContext, receipt: MwgReceipt): P
      file must carry exactly the bytes this receipt serializes to. */
   const expected = JSON.stringify(receipt, null, 2) + "\n";
   if (await ctx.workspace.exists(rel)) {
+    const dir = rel.split("/").slice(0, -1).join("/");
+    const ancestors: string[] = [];
+    const segs = dir.split("/");
+    for (let i = 1; i <= segs.length; i++) ancestors.push(segs.slice(0, i).join("/"));
+    if (!(await ancestorsSymlinkFree(ctx, ancestors))) {
+      throw new Error(`receipt ${rel} ancestor chain carries a symlink — acceptance would bind redirected bytes, refusing`);
+    }
     let existing: string | null = null;
     try {
-      existing = await ctx.workspace.readFile(rel);
+      if (typeof ctx.workspace.readFileBytesNoFollow === "function") {
+        existing = Buffer.from(await ctx.workspace.readFileBytesNoFollow(rel)).toString("utf8");
+      } else {
+        existing = await ctx.workspace.readFile(rel);
+      }
     } catch {
       existing = null;
     }

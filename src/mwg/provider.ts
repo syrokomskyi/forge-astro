@@ -98,6 +98,17 @@ export async function bindProviderIntegrity(ctx: PluginContext, resolution: Prov
   const executables: Record<string, string> = {};
   for (const exe of PIN_EXECUTABLES) {
     const rel = `${binDir}/${exe}`;
+    /* OBS-B-30: a symlinked executable inside the package can point anywhere —
+       lexical resolution alone proves nothing about what node would execute.
+       The pinned 1.0.4 layout ships regular files only (verified against the
+       real install), so any symlinked executable is not the pin — refuse
+       fail-closed rather than resolve-and-hope. */
+    try {
+      const st = await ctx.workspace.lstat(rel);
+      if (st.isSymbolicLink) return false;
+    } catch {
+      return false;
+    }
     /* OBS-B-19: hash the raw file BYTES, never the UTF-8-decoded string —
        distinct byte sequences can decode to the same string, and the digest
        must bind what the loader actually executes. */
@@ -144,18 +155,38 @@ export async function bindProviderIntegrity(ctx: PluginContext, resolution: Prov
         return;
       }
       const rel = `${dir}/${entry.name}`;
-      if (entry.isDirectory) {
+      /* Dirent type bits lie for the integrity use-case: a symlink is neither
+         isFile nor isDirectory, and a symlink-to-directory reports neither.
+         lstat is the only honest discriminator — every entry is classified
+         through it, so no pin content is silently skipped from the binding. */
+      let st: { isSymbolicLink: boolean; isFile: boolean; isDirectory: boolean };
+      try {
+        st = await ctx.workspace.lstat(rel);
+      } catch {
+        enumFailed = true;
+        return;
+      }
+      if (st.isSymbolicLink) {
+        try {
+          const target = await ctx.workspace.readlink(rel);
+          assetEntries[rel] = sha256hex("symlink\0" + target);
+        } catch {
+          enumFailed = true;
+          return;
+        }
+        continue;
+      }
+      if (st.isDirectory) {
+        if (!entry.isDirectory) {
+          /* unreachable in a coherent port, but never recurse through lies */
+          enumFailed = true;
+          return;
+        }
         await walk(rel, depth + 1);
         continue;
       }
-      if (entry.isFile) {
+      if (st.isFile) {
         try {
-          const st = await ctx.workspace.lstat(rel);
-          if (st.isSymbolicLink) {
-            const target = await ctx.workspace.readlink(rel);
-            assetEntries[rel] = sha256hex("symlink\0" + target);
-            continue;
-          }
           assetEntries[rel] = sha256hex(await ctx.workspace.readFileBytes(rel));
         } catch {
           enumFailed = true;

@@ -1189,3 +1189,57 @@ describe("round-16 regression: OBS-A-27 evidence re-digest verification", () => 
     await expect(persistOutputEvidence(ctx as never, output)).resolves.toBe(rel);
   });
 });
+
+
+describe("round-18 regression: OBS-A-28 symlinked runtime asset binding", () => {
+  it("symlinked asset entries are hashed by target — a retargeted link changes providerIntegrity", async () => {
+    const { resolveProvider, bindProviderIntegrity } = await import("../mwg/provider.ts");
+    /* harness that overlays ONE symlinked asset onto the real pin layout:
+       everything real except a planted link inside the package tree */
+    const mkHarness = (linkTarget: string | null) => ({
+      paths: { root: () => "/" },
+      workspace: {
+        readFileBytes: async (p: string) => {
+          const { readFileSync } = await import("node:fs");
+          return new Uint8Array(readFileSync("/" + p));
+        },
+        readdir: async (dir: string) => {
+          const { readdirSync } = await import("node:fs");
+          const entries = readdirSync("/" + dir, { withFileTypes: true }).map((d) => ({
+            name: d.name, isFile: d.isFile(), isDirectory: d.isDirectory(),
+          }));
+          if (linkTarget !== null && dir.endsWith("modern-web-guidance/skills")) {
+            entries.push({ name: "planted-link", isFile: false, isDirectory: false });
+          }
+          return entries;
+        },
+        lstat: async (p: string) => {
+          if (p.endsWith("planted-link")) {
+            return { isSymbolicLink: true, isFile: false, isDirectory: false, size: 0, mtimeMs: 0 };
+          }
+          const { lstatSync } = await import("node:fs");
+          const st = lstatSync("/" + p);
+          return { isSymbolicLink: st.isSymbolicLink(), isFile: st.isFile(), isDirectory: st.isDirectory(), size: st.size, mtimeMs: st.mtimeMs };
+        },
+        readlink: async (p: string) => {
+          if (p.endsWith("planted-link")) return linkTarget!;
+          const { readlinkSync } = await import("node:fs");
+          return readlinkSync("/" + p, "utf8") as string;
+        },
+      },
+    });
+    const resA = resolveProvider();
+    const resB = resolveProvider();
+    expect(resA.ok && resB.ok).toBe(true);
+    expect(await bindProviderIntegrity(mkHarness("/tmp/target-a") as never, resA)).toBe(true);
+    expect(await bindProviderIntegrity(mkHarness("/tmp/target-b") as never, resB)).toBe(true);
+    /* the SAME pin with a differently-targeted symlinked asset must not bind equal */
+    expect(resA.integrity).not.toBe(resB.integrity);
+    /* control: identical bindings of the unmodified pin agree */
+    const resC = resolveProvider();
+    const resD = resolveProvider();
+    await bindProviderIntegrity(mkHarness(null) as never, resC);
+    await bindProviderIntegrity(mkHarness(null) as never, resD);
+    expect(resC.integrity).toBe(resD.integrity);
+  });
+});
