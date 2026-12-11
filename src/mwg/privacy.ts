@@ -82,7 +82,14 @@ export function checkQueryHygiene(raw: string): QueryHygieneResult {
   const query = raw.trim().replace(/\s+/g, " ");
   if (query.length === 0) return { ok: false, reason: "empty query", query };
   if (query.length > 160) return { ok: false, reason: "query exceeds 160 chars", query };
-  if (SECRET_SHAPED.test(query) || SECRET_LABEL_VALUE.test(query)) return { ok: false, reason: "query carries secret-shaped content", query };
+  /* OBS-B-39: the label+value rule must not eat natural language — "token
+     interoperability patterns" carries a long lowercase WORD, not a secret.
+     Secret values are high-entropy by shape: digits, uppercase, or symbols;
+     a purely lowercase alpha token is language, not credential material. */
+  const labelValueMatch = query.match(SECRET_LABEL_VALUE);
+  const labelValueToken = labelValueMatch ? (labelValueMatch[0].split(/\s+/).pop() ?? "") : "";
+  const labelValueHit = labelValueMatch !== null && !/^[a-z]+$/.test(labelValueToken);
+  if (SECRET_SHAPED.test(query) || labelValueHit) return { ok: false, reason: "query carries secret-shaped content", query };
   if (PATH_LIKE.test(query) || SEPARATOR_TOKEN.test(query)) return { ok: false, reason: "query carries path-like content", query };
   if (URL_LIKE.test(query) || BARE_DOMAIN.test(query) || EMAIL_LIKE.test(query) || carriesRefusedUriScheme(query) || IPV4_LITERAL.test(query) || IPV6_LITERAL.test(query)) return { ok: false, reason: "query carries URL-like content", query };
   const words = query.split(" ").length;

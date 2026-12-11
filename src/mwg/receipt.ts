@@ -475,6 +475,28 @@ export async function validateScopeReceipts(ctx: PluginContext, scopeRef: string
             });
             continue;
           }
+          /* OBS-B-37 round-23: the path must also descend from the receipt's
+             DECLARED scope entries — otherwise a current receipt scoped to
+             src/components can direct the gate to hash unrelated authored
+             files anywhere in the workspace. Boundary-aware descent: the path
+             equals a scope entry or starts with it at a '/' boundary. */
+          const rawScopeInput = s.receipt.inputs["scope"];
+          /* scan receipts persist scope as the accepted-entries ARRAY; tolerate
+             the legacy comma-string form rather than misreading either shape */
+          const scopeEntries = Array.isArray(rawScopeInput)
+            ? (rawScopeInput as unknown[]).filter((x): x is string => typeof x === "string")
+            : (typeof rawScopeInput === "string" ? rawScopeInput.split(",").map((x) => x.trim()) : []);
+          const declaredScope = scopeEntries.join(", ");
+          const withinScope = scopeEntries.some((e) => f === e || f.startsWith(e.replace(/\/+$/, "") + "/"));
+          if (!withinScope) {
+            violations.push({
+              ruleId: "MWG-GATE-10",
+              message: `scan receipt ${s.path}: fileDigests path ${f} does not descend from the receipt's declared scope (${declaredScope}) — evidence binds files the operation never scoped; receipt rejected before any file read`,
+              severity: "blocking",
+              file: s.path,
+            });
+            continue;
+          }
           /* OBS-D-8: byte-exact reverification — decoded-string digests
              would miss byte-level changes that decode identically. */
           let current: string | null = null;
