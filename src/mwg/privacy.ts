@@ -32,6 +32,10 @@ const URL_LIKE = /(?:https?:\/\/|www\.)/i;
    whatever the next TLD is). Generic guidance phrases never need dots. */
 const BARE_DOMAIN = /(?:^|[\s(\[{<"\'`,;:])[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*\.[a-z]{2,}(?:\/[^\s]*)?(?=[\s,.;:!?)\]"'`]|$)/i;
 const EMAIL_LIKE = /[^\s@]+@[^\s@]+\.[^\s@]+/;
+/* OBS-B-17: IP host literals are URL-like — IPv4 dotted quads and IPv6
+   forms never reach provider argv. */
+const IPV4_LITERAL = /(?:^|\s)(?:\d{1,3}\.){3}\d{1,3}(?=[\s,.;:!?)\]"'`]|$)/;
+const IPV6_LITERAL = /(?:^|\s)(?:\[[0-9a-f:]+\]|[0-9a-f]*(?::[0-9a-f]*){2,})(?=[\s,.;:!?)\]"'`]|$)/i;
 const URI_SCHEME = /(?:^|\s)[a-z][a-z0-9+.-]{1,20}:[^\s]/i;
 
 /** Guidance queries are generic capability phrases (2–5 words recommended).
@@ -42,7 +46,7 @@ export function checkQueryHygiene(raw: string): QueryHygieneResult {
   if (query.length > 160) return { ok: false, reason: "query exceeds 160 chars", query };
   if (SECRET_SHAPED.test(query)) return { ok: false, reason: "query carries secret-shaped content", query };
   if (PATH_LIKE.test(query) || SEPARATOR_TOKEN.test(query)) return { ok: false, reason: "query carries path-like content", query };
-  if (URL_LIKE.test(query) || BARE_DOMAIN.test(query) || EMAIL_LIKE.test(query) || URI_SCHEME.test(query)) return { ok: false, reason: "query carries URL-like content", query };
+  if (URL_LIKE.test(query) || BARE_DOMAIN.test(query) || EMAIL_LIKE.test(query) || URI_SCHEME.test(query) || IPV4_LITERAL.test(query) || IPV6_LITERAL.test(query)) return { ok: false, reason: "query carries URL-like content", query };
   const words = query.split(" ").length;
   if (words < 2) return { ok: false, reason: "query must be a generic 2-5 word capability phrase — single words are too broad", query };
   if (words > 5) return { ok: false, reason: "query exceeds 5 words — guidance queries must be generic 2-5 word capability phrases", query };

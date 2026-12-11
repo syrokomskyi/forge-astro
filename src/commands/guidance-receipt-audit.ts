@@ -115,7 +115,13 @@ export const command: CommandModule = {
          introducing commit must equal the current worktree bytes exactly.
          Receipts are write-once evidence: any post-introduction edit is
          tampering, whether or not the revision binding still holds. */
-      if (currentBytes !== null) {
+      /* OBS-A-22 round-10: unreadable current content is never a skipped
+         comparison — the audit fails closed. */
+      if (currentBytes === null) {
+        violations.push({ ruleId: "MWG-AUDIT-02", message: `current receipt bytes unreadable for ${path} — immutability unverifiable`, severity: "blocking", file: path });
+        continue;
+      }
+      {
         let introBytes: string | null = null;
         let blobFailed = false;
         try {
@@ -130,8 +136,10 @@ export const command: CommandModule = {
         /* git-exec output may carry a trailing newline artifact depending on
            the port; compare exact bytes after normalizing one trailing
            newline — the receipt files are themselves newline-terminated. */
-        const norm = (x: string) => x.replace(/\n$/, "");
-        if (introBytes !== null && norm(introBytes) !== norm(currentBytes)) {
+        /* Exact byte comparison (OBS-A-22 round-10): newline normalization
+           would accept modified evidence — the blob and the worktree file
+           must be byte-identical. */
+        if (introBytes !== null && introBytes !== currentBytes) {
           violations.push({
             ruleId: "MWG-AUDIT-05",
             message: `receipt ${path} bytes differ from the blob at its introducing commit — immutable evidence was modified after introduction`,

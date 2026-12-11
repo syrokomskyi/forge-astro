@@ -9,6 +9,7 @@ keyed by stable hash, never automatic fixes, never a quality pass.
 </purpose>
 <CHANGE_SUMMARY><item>RFC-0059: initial.</item></CHANGE_SUMMARY>
 */
+import { createHash } from "node:crypto";
 import type { CommandModule, PluginContext } from "@warpgogol/forge/sdk";
 import { resolveProvider, bindProviderIntegrity, spawnProvider, parseScanOutput, buildReceipt } from "../mwg/provider.ts";
 import { checkScopeRef } from "../mwg/privacy.ts";
@@ -60,6 +61,9 @@ export const command: CommandModule = {
     const expansion = await expandScopeEntries(decision.accepted, {
       readdir: (d) => ctx.workspace.readdir(d),
       lstat: (p) => ctx.workspace.lstat(p),
+      ...(typeof ctx.workspace.readdirBounded === "function"
+        ? { readdirBounded: (d: string, maxEntries: number) => ctx.workspace.readdirBounded!(d, maxEntries) }
+        : {}),
     });
     if (expansion.files.length === 0) {
       return { status: "fail" as const, violations: [{ ruleId: "MWG-SCOPE-03", message: `scope expands to zero authored-source files: ${[...decision.refused, ...expansion.refused].map((r) => `${r.path} (${r.reason})`).join("; ") || "empty directories"}`, severity: "blocking" as const }] };
@@ -81,6 +85,24 @@ export const command: CommandModule = {
     const scopeRefCheck = checkScopeRef(scopeRef);
     if (!scopeRefCheck.ok) {
       return { status: "fail" as const, violations: [{ ruleId: "MWG-PRIVACY-02", message: `scan scope refused: ${scopeRefCheck.reason}`, severity: "blocking" as const }] };
+    }
+    /* OBS-D-7: the receipt must bind WHAT was scanned, not only which paths
+       were requested — digest every expanded file's bytes before the scan and
+       re-verify after: content digests enter the receipt inputs (hence the
+       inputDigest), and a mid-scan content change is an input race. */
+    const digestOf = (b: string) => createHash("sha256").update(b).digest("hex");
+    const fileDigestsBefore: Record<string, string> = {};
+    let contentReadable = true;
+    for (const f of expansion.files) {
+      try {
+        fileDigestsBefore[f] = digestOf(await ctx.workspace.readFile(f));
+      } catch {
+        contentReadable = false;
+        break;
+      }
+    }
+    if (!contentReadable) {
+      return { status: "fail" as const, violations: [{ ruleId: "MWG-SCOPE-05", message: "expanded scan files unreadable through the workspace port — content binding impossible, fail-closed", severity: "blocking" as const }] };
     }
     /* OBS-D-6: episode binding captured before AND after — a concurrent
        commit mid-operation straddles two episodes and cannot produce
@@ -106,13 +128,27 @@ export const command: CommandModule = {
     /* OBS-D-6: race assessment — the operation straddled a commit when HEAD
        moved mid-scan; unverifiable before/after states are equally unusable
        for episode binding. */
-    const episodeRaced = revisionBefore === null || revision === "unknown" || revision !== revisionBefore;
+    /* OBS-D-7: post-scan content verification — any file whose bytes changed
+       mid-scan means the evidence does not bind its inputs. */
+    let contentRaced = false;
+    for (const f of expansion.files) {
+      try {
+        if (digestOf(await ctx.workspace.readFile(f)) !== fileDigestsBefore[f]) {
+          contentRaced = true;
+          break;
+        }
+      } catch {
+        contentRaced = true;
+        break;
+      }
+    }
+    const episodeRaced = revisionBefore === null || revision === "unknown" || revision !== revisionBefore || contentRaced;
     const receiptRevision = episodeRaced ? null : revision;
     const finalStatus = episodeRaced && status === "SUCCESS" ? ("EXECUTION_ERROR" as const) : status;
     const receipt = buildReceipt({
       operation: "legacy-scan",
       scopeRef,
-      inputs: { scope: [...decision.accepted].sort() },
+      inputs: { scope: [...decision.accepted].sort(), fileDigests: fileDigestsBefore },
       revision: receiptRevision,
       status: finalStatus,
       exitCode: spawned.exitCode,

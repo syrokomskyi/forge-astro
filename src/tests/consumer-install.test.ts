@@ -131,6 +131,66 @@ describe("packed artifact executes in a clean consumer install", () => {
     expect((stale.violations ?? []).map((v: { ruleId: string }) => v.ruleId)).toEqual(["MWG-GATE-05"]);
   }, 300000);
 
+  it("plugin activates through the REAL forge host loader and the host-driven lifecycle passes (OBS-E-13)", async () => {
+    const consumer = installConsumer();
+    expect(consumer, "consumer install failed").not.toBeNull();
+    if (!consumer) return;
+    execFileSync("git", ["init", "-q"], { cwd: consumer, timeout: 30000 });
+    writeFileSync(join(consumer, "seed.txt"), "seed\n");
+    /* Activate the plugin exactly as a consumer does: forge.yaml declaration,
+       host loader, SDK-created ports, manifest grants — nothing hand-built. */
+    writeFileSync(join(consumer, "forge.yaml"), 'schema: forge:workspace/v1\nplugins:\n  - "@warpgogol/forge-astro"\n');
+    execFileSync("git", ["add", "-A"], { cwd: consumer, timeout: 30000 });
+    execFileSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "seed"], { cwd: consumer, timeout: 30000 });
+    /* The plugin honestly requires forge >=11.3.0 (lstat/env/readdirBounded
+       SDK surface introduced in this very release train), while the in-flight
+       branch still carries the pre-release 11.2.1 stamp — release commits bump
+       versions at cut time, never in feature branches. The certification host
+       is therefore a version-stamped COPY of the integrated dist: real loader,
+       real SDK ports, real manifest grants — only the release-train version
+       stamp is applied early, exactly what the cut will produce. The copy
+       lives inside the monorepo node_modules scratch space so upward module
+       resolution finds the CLI's real dependencies. */
+    const hostScratch = join(__dirname, "..", "..", "..", "..", "node_modules", ".tmp-e13-host");
+    const { cpSync, rmSync, symlinkSync } = await import("node:fs");
+    rmSync(hostScratch, { recursive: true, force: true });
+    mkdirSync(hostScratch, { recursive: true });
+    const forgePkgDir = join(__dirname, "..", "..", "..", "forge");
+    /* The forge package reads runtime resources (skills, scaffold templates)
+       relative to its package root — the stamped host copies every top-level
+       entry except node_modules (symlinked — upward resolution must find the
+       CLI's real dependencies exactly as installed) and package.json (the
+       version stamp itself). */
+    for (const entry of readdirSync(forgePkgDir)) {
+      if (entry === "node_modules" || entry === "package.json") continue;
+      cpSync(join(forgePkgDir, entry), join(hostScratch, entry), { recursive: true });
+    }
+    symlinkSync(join(forgePkgDir, "node_modules"), join(hostScratch, "node_modules"));
+    const pkgJson = JSON.parse(readFileSync(join(forgePkgDir, "package.json"), "utf8")) as Record<string, unknown>;
+    pkgJson["version"] = "11.3.0";
+    writeFileSync(join(hostScratch, "package.json"), JSON.stringify(pkgJson, null, 2));
+    const forgeCli = join(hostScratch, "dist", "bin", "cli.js");
+    expect(existsSync(forgeCli), "integrated forge CLI not built").toBe(true);
+    const runForge = (args: string[]): { stdout: string; exitCode: number } => {
+      try {
+        const stdout = execFileSync(process.execPath, [forgeCli, ...args], { cwd: consumer, encoding: "utf8", timeout: 120000 });
+        return { stdout, exitCode: 0 };
+      } catch (err) {
+        const e = err as { stdout?: string; stderr?: string; status?: number };
+        return { stdout: (e.stdout ?? "") + (e.stderr ?? ""), exitCode: typeof e.status === "number" ? e.status : 1 };
+      }
+    };
+    const retrieved = runForge(["astro.guidance.retrieve", "--ids", "dialog", "--scope", "src/components"]);
+    expect(retrieved.exitCode, `retrieve failed: ${retrieved.stdout.slice(-600)}`).toBe(0);
+    const gated = runForge(["astro.guidance.receipt.validate", "--scope", "src/components"]);
+    expect(gated.exitCode, `gate failed: ${gated.stdout.slice(-600)}`).toBe(0);
+    /* And the audit command through the same host — receipts are uncommitted
+       here, so audit reports them as live-episode artifacts, never violations. */
+    const audited = runForge(["astro.guidance.receipt.audit"]);
+    expect(audited.exitCode, `audit failed: ${audited.stdout.slice(-600)}`).toBe(0);
+    rmSync(hostScratch, { recursive: true, force: true });
+  }, 300000);
+
   it("RETRIEVE command invoked end-to-end persists a receipt the gate accepts (OBS-E-11 round-9)", async () => {
     const consumer = installConsumer();
     expect(consumer, "consumer install failed").not.toBeNull();

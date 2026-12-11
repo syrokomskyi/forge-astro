@@ -131,7 +131,10 @@ export function validateReceiptContent(content: string, path: string): ReceiptVa
     } else if (parsed["operation"] === "retrieve") {
       if (keys.length !== 1 || keys[0] !== "ids" || !Array.isArray(inp["ids"]) || (inp["ids"] as unknown[]).some((x) => typeof x !== "string")) problems.push("retrieve inputs must be exactly {ids: string[]}");
     } else if (parsed["operation"] === "legacy-scan") {
-      if (keys.length !== 1 || keys[0] !== "scope" || !Array.isArray(inp["scope"]) || (inp["scope"] as unknown[]).some((x) => typeof x !== "string")) problems.push("scan inputs must be exactly {scope: string[]}");
+      const scopeOk = Array.isArray(inp["scope"]) && (inp["scope"] as unknown[]).every((x) => typeof x === "string");
+      const fd = inp["fileDigests"];
+      const fdOk = typeof fd === "object" && fd !== null && !Array.isArray(fd) && Object.entries(fd as Record<string, unknown>).every(([k, v]) => typeof k === "string" && typeof v === "string" && /^[0-9a-f]{64}$/.test(v as string));
+      if (!(keys.length === 2 && scopeOk && fdOk)) problems.push("scan inputs must be exactly {scope: string[], fileDigests: Record<path, sha256>}");
     }
   }
   /* OBS-D-1: identity + digest consistency — the gate re-derives every digest

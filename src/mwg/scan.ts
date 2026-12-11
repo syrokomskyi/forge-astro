@@ -154,6 +154,9 @@ export async function expandScopeEntries(
   io: {
     readdir: (dir: string) => Promise<{ name: string; isFile: boolean; isDirectory: boolean }[]>;
     lstat: (p: string) => Promise<{ isSymbolicLink: boolean; isFile: boolean; isDirectory: boolean }>;
+    /** OBS-H-2 round-10: streaming bounded enumeration when the host supports
+       it — a gigantic directory never materializes unbounded anywhere. */
+    readdirBounded?: (dir: string, maxEntries: number) => Promise<{ entries: { name: string; isFile: boolean; isDirectory: boolean }[]; truncated: boolean }>;
   },
   cap: number = SCAN_EXPANSION_CAP,
 ): Promise<ExpandedScope> {
@@ -166,9 +169,22 @@ export async function expandScopeEntries(
       truncated = true;
       return;
     }
+    /* OBS-H-2 round-10: compute the budget BEFORE enumerating; on hosts with
+       streaming enumeration the directory read itself is bounded. */
+    const preBudgetLeft = Math.min(cap - files.length, SCAN_VISITED_CAP - visited);
+    if (preBudgetLeft <= 0) {
+      truncated = true;
+      return;
+    }
     let items: { name: string; isFile: boolean; isDirectory: boolean }[] = [];
     try {
-      items = await io.readdir(dir);
+      if (typeof io.readdirBounded === "function") {
+        const page = await io.readdirBounded(dir, preBudgetLeft);
+        items = page.entries;
+        if (page.truncated) truncated = true;
+      } else {
+        items = await io.readdir(dir);
+      }
     } catch {
       refused.push({ path: dir, reason: "unreadable directory" });
       return;
