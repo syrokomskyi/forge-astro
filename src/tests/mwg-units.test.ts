@@ -995,6 +995,85 @@ describe("scan command coverage honesty (OBS-C-14) and bounded-enumeration enfor
   const tree = { src: "dir" as const, "src/a.astro": "file" as const, "src/evil": "link" as const };
   const contents = { "src/a.astro": "---\n---\n<html />" };
 
+  it("refuses oversized scan inputs before retention (OBS-A-37)", async () => {
+    const scan = (await import("../commands/modernize-scan.ts")).default;
+    /* per-file cap: one file over 1 MiB fails closed with MWG-SCOPE-13 */
+    const bigTree = { src: "dir" as const, "src/big.astro": "file" as const };
+    const bigContents = { "src/big.astro": "x".repeat(1024 * 1024 + 1) };
+    const res = await scan.run(scanHarness(bigTree, bigContents, { withBounded: true }) as never, { scope: "src" });
+    expect(res.status).toBe("fail");
+    expect((res.violations ?? []).map((v) => v.ruleId)).toContain("MWG-SCOPE-13");
+  });
+
+  it("refuses oversized aggregate scan scope before retention (OBS-A-37)", async () => {
+    const scan = (await import("../commands/modernize-scan.ts")).default;
+    /* aggregate cap: 21 files of exactly 1 MiB — individually under the
+       per-file cap, together over the 20 MiB aggregate */
+    const aggTree: Record<string, "file" | "dir"> = { src: "dir" };
+    const aggContents: Record<string, string> = {};
+    for (let i = 0; i < 21; i++) {
+      aggTree[`src/f${i}.astro`] = "file";
+      aggContents[`src/f${i}.astro`] = "x".repeat(1024 * 1024);
+    }
+    const res = await scan.run(scanHarness(aggTree, aggContents, { withBounded: true }) as never, { scope: "src" });
+    expect(res.status).toBe("fail");
+    expect((res.violations ?? []).map((v) => v.ruleId)).toContain("MWG-SCOPE-13");
+  });
+
+  it("fails closed when staged bytes mutate during provider execution (OBS-B-57)", async () => {
+    const scan = (await import("../commands/modernize-scan.ts")).default;
+    const ctx = scanHarness(tree, contents, { withBounded: true });
+    (ctx.process as { spawn: unknown }).spawn = async (_bin: string, argv: string[]) => {
+      const staged = stagedOf(argv);
+      /* concurrent writer: mutate the first staged file mid-scan */
+      if (staged.length > 0) contents[staged[0]!] = "mutated-during-spawn";
+      return { stdout: scanJsonFor(staged, []), stderr: "", exitCode: 0, timedOut: false };
+    };
+    const res = await scan.run(ctx as never, { scope: "src" });
+    expect(res.status).toBe("fail");
+    expect((res.violations ?? []).map((v) => v.ruleId)).toContain("MWG-SCOPE-12");
+    delete contents["src/evil"];
+  });
+
+  it("removes its own staging directory after success and failure (OBS-B-56)", async () => {
+    const scan = (await import("../commands/modernize-scan.ts")).default;
+    const mkRm = (c: Record<string, unknown>) => {
+      (c.workspace as Record<string, unknown>)["rm"] = async (p: string) => {
+        const prefix = p + "/";
+        for (const k of Object.keys(contents)) if (k === p || k.startsWith(prefix)) delete contents[k];
+      };
+    };
+    /* success path */
+    const okContents = { "src/a.astro": "---\n---\n<html />" };
+    const okTree = { src: "dir" as const, "src/a.astro": "file" as const };
+    const ctxOk = scanHarness(okTree, okContents, { withBounded: true });
+    mkRm(ctxOk);
+    /* the harness rm must delete from okContents, not the shared contents —
+       close over it honestly */
+    (ctxOk.workspace as Record<string, unknown>)["rm"] = async (p: string) => {
+      const prefix = p + "/";
+      for (const k of Object.keys(okContents)) if (k === p || k.startsWith(prefix)) delete okContents[k];
+    };
+    const resOk = await scan.run(ctxOk as never, { scope: "src" });
+    expect(resOk.status).toBe("pass");
+    expect(Object.keys(okContents).filter((k) => k.includes("scan-stage"))).toHaveLength(0);
+    /* failure path: mutation during spawn fails the scan, staging still cleaned */
+    const failContents = { "src/a.astro": "---\n---\n<html />" };
+    const ctxFail = scanHarness(okTree, failContents, { withBounded: true });
+    (ctxFail.workspace as Record<string, unknown>)["rm"] = async (p: string) => {
+      const prefix = p + "/";
+      for (const k of Object.keys(failContents)) if (k === p || k.startsWith(prefix)) delete failContents[k];
+    };
+    (ctxFail.process as { spawn: unknown }).spawn = async (_bin: string, argv: string[]) => {
+      const staged = stagedOf(argv);
+      if (staged.length > 0) failContents[staged[0]!] = "mutated";
+      return { stdout: scanJsonFor(staged, []), stderr: "", exitCode: 0, timedOut: false };
+    };
+    const resFail = await scan.run(ctxFail as never, { scope: "src" });
+    expect(resFail.status).toBe("fail");
+    expect(Object.keys(failContents).filter((k) => k.includes("scan-stage"))).toHaveLength(0);
+  });
+
   it("fails closed with MWG-SCOPE-06 when the host lacks readdirBounded (OBS-H-2 round-11)", async () => {
     const scan = (await import("../commands/modernize-scan.ts")).default;
     const ctx = scanHarness(tree, contents, { withBounded: false });
