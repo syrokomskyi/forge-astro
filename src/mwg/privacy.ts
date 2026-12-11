@@ -26,6 +26,13 @@ export interface QueryHygieneResult {
    `label <long-token>`. Legitimate guidance queries ("how to rotate api keys")
    carry no long unbroken value token after the label and stay accepted. */
 const SECRET_LABEL_VALUE = /(?:api[\s_-]?key|secret(?:[\s_-]access[\s_-]?key)?|token|password)\s+[A-Za-z0-9+/_=-]{16,}/i;
+/* OBS-B-41: high-entropy tokens need no label — a 20+ char unbroken token
+   mixing uppercase, lowercase, AND digits is credential-shaped by construction:
+   natural language and ordinary technical terms never produce that class
+   mixture in one unbroken run. Pure-shape detection, no keyword required.
+   Documented residual: single-class long strings (all-lowercase prose joined,
+   all-uppercase acronyms) remain the label rules' domain. */
+const HIGH_ENTROPY_TOKEN = /(?=[A-Za-z0-9+/=_-]*[a-z])(?=[A-Za-z0-9+/=_-]*[A-Z])(?=[A-Za-z0-9+/=_-]*[0-9])[A-Za-z0-9+/=_-]{20,}/;
 const SECRET_SHAPED = /(?:sk-[A-Za-z0-9_-]{16,}|ghp_[A-Za-z0-9]{16,}|xox[baprs]-[A-Za-z0-9-]{10,}|-----BEGIN [A-Z ]+PRIVATE KEY-----|[A-Za-z0-9_-]{32,}\.[A-Za-z0-9_-]{32,}\.[A-Za-z0-9_-]{10,}|(?:api[_-]?key|token|secret|password)\s*[:=])/i;
 const PATH_LIKE = /(?:^|[\s"'`(=])(?:\.{0,2}\/|\/|~\/|[A-Za-z]:[\\/])/;
 const SEPARATOR_TOKEN = /(?:^|\s)\S*[\\/]\S*/;
@@ -89,7 +96,7 @@ export function checkQueryHygiene(raw: string): QueryHygieneResult {
   const labelValueMatch = query.match(SECRET_LABEL_VALUE);
   const labelValueToken = labelValueMatch ? (labelValueMatch[0].split(/\s+/).pop() ?? "") : "";
   const labelValueHit = labelValueMatch !== null && !/^[a-z]+$/.test(labelValueToken);
-  if (SECRET_SHAPED.test(query) || labelValueHit) return { ok: false, reason: "query carries secret-shaped content", query };
+  if (SECRET_SHAPED.test(query) || labelValueHit || HIGH_ENTROPY_TOKEN.test(query)) return { ok: false, reason: "query carries secret-shaped content", query };
   if (PATH_LIKE.test(query) || SEPARATOR_TOKEN.test(query)) return { ok: false, reason: "query carries path-like content", query };
   if (URL_LIKE.test(query) || BARE_DOMAIN.test(query) || EMAIL_LIKE.test(query) || carriesRefusedUriScheme(query) || IPV4_LITERAL.test(query) || IPV6_LITERAL.test(query)) return { ok: false, reason: "query carries URL-like content", query };
   const words = query.split(" ").length;

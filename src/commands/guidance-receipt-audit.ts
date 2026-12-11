@@ -48,11 +48,36 @@ export const command: CommandModule = {
     const jsonEntries = entries.filter((e) => e.endsWith(".json"));
     const results: AuditEntry[] = [];
     const violations: Array<{ ruleId: string; message: string; severity: "blocking" | "advisory"; file?: string }> = [];
+    /* OBS-B-40: the audit's verification direction must be as honest as the
+       gate's — symlink-following reads let a symlinked receipt directory or
+       receipt file substitute outside bytes for committed evidence. Validate
+       the ancestor chain and read through the no-follow port; hosts without
+       it cannot audit honestly and fail closed. */
+    if (typeof ctx.workspace.readFileBytesNoFollow !== "function") {
+      return {
+        status: "fail" as const,
+        violations: [{ ruleId: "MWG-AUDIT-04", message: "workspace port lacks readFileBytesNoFollow — audit cannot bind receipt bytes to validated paths, fail-closed", severity: "blocking" as const }],
+      };
+    }
+    for (const ancestor of [RECEIPT_DIR.split("/")[0]!, RECEIPT_DIR.split("/").slice(0, 2).join("/"), RECEIPT_DIR]) {
+      try {
+        const st = await ctx.workspace.lstat(ancestor);
+        if (st.isSymbolicLink || !st.isDirectory) {
+          return {
+            status: "fail" as const,
+            violations: [{ ruleId: "MWG-AUDIT-04", message: `receipt store ancestor ${ancestor} is not a stable real directory — audit reads would follow redirects, fail-closed`, severity: "blocking" as const }],
+          };
+        }
+      } catch {
+        /* missing ancestors are empty evidence, not tamper — enumeration already reported */
+      }
+    }
     for (const entry of jsonEntries) {
       const path = `${RECEIPT_DIR}/${entry}`;
       let receiptRevision: string | null = null;
       try {
-        const parsed = JSON.parse(await ctx.workspace.readFile(path)) as Record<string, unknown>;
+        const bytes = await ctx.workspace.readFileBytesNoFollow(path);
+        const parsed = JSON.parse(Buffer.from(bytes).toString("utf8")) as Record<string, unknown>;
         receiptRevision = typeof parsed["revision"] === "string" ? parsed["revision"] : null;
       } catch {
         violations.push({ ruleId: "MWG-AUDIT-03", message: `unparseable committed receipt ${path}`, severity: "blocking", file: path });

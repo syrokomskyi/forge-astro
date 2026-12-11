@@ -59,6 +59,16 @@ describe("query hygiene (C01 privacy)", () => {
     expect(checkQueryHygiene("modal dialog").ok).toBe(true);
     expect(checkQueryHygiene("responsive image loading").ok).toBe(true);
   });
+  it("pins the privacy boundary: natural-language label queries accepted, credential shapes rejected (OBS-B-38/B-39/B-41)", () => {
+    /* accepted: labels in ordinary prose, long lowercase words included */
+    expect(checkQueryHygiene("token interoperability patterns").ok).toBe(true);
+    expect(checkQueryHygiene("rotate api keys safely").ok).toBe(true);
+    /* rejected: AWS-style labeled secret, lowercase-hex labeled key, unlabeled
+       high-entropy mixed-class token */
+    expect(checkQueryHygiene("AWS secret access key AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA").ok).toBe(false);
+    expect(checkQueryHygiene("api key abcdef1234567890abcdef").ok).toBe(false);
+    expect(checkQueryHygiene("AbCdEfGhIjKlMnOpQrStUvWxYz012345 modal dialog").ok).toBe(false);
+  });
   it("rejects path-like content", () => {
     expect(checkQueryHygiene("src/components/Modal.astro").ok).toBe(false);
     expect(checkQueryHygiene("./pages/index").ok).toBe(false);
@@ -1432,6 +1442,21 @@ describe("round-20 regressions: honest gate reads and expansion classification",
     expect(readFileSync(sentinel, "utf8")).toBe("must survive");
   });
 
+  it("streaming enumeration stops consumption at the configured cap (OBS-E-21)", async () => {
+    const { mkdtempSync, writeFileSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const dir = mkdtempSync(join(tmpdir(), "mwg-stream-"));
+    for (let i = 0; i < 50; i++) writeFileSync(join(dir, `f${String(i).padStart(3, "0")}.txt`), "x");
+    /* harness convention: paths pass through "/" + dir — strip the leading slash */
+    const result = await realFsFallback.readdirBounded(dir.replace(/^\//, ""), 3);
+    expect(result.entries.length).toBe(3);
+    expect(result.truncated).toBe(true);
+    /* the streaming double counts yields honestly — iteration stopped at cap+1
+       (one extra read detects truncation), never the full 50 */
+    expect(realFsFallback.lastConsumedCount).toBeLessThanOrEqual(4);
+  });
+
   it("over-cap explicit file scopes truncate instead of staging oversized inputs (OBS-A-32/E-22)", async () => {
     const { expandScopeEntries } = await import("../mwg/scan.ts");
     /* 2001 explicit files, all regular, all scannable — the cap is 2000 */
@@ -1533,4 +1558,3 @@ describe("round-20 regressions: honest gate reads and expansion classification",
     expect(res.status).toBe("fail");
   });
 });
-
