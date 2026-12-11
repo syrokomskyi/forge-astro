@@ -100,14 +100,14 @@ export const command: CommandModule = {
       durationMs: spawned.durationMs,
       stdout: spawned.stdout,
       guideIds: hits?.map((h) => h.id) ?? [],
-      errorCode: status === "SUCCESS" || status === "NO_MATCH" ? null : status,
+      errorCode: finalStatus === "SUCCESS" || finalStatus === "NO_MATCH" ? null : finalStatus,
       revision,
       resolution,
     });
     if (spawned.stdout.length > 0) await persistOutputEvidence(ctx, spawned.stdout);
     const receiptPath = await persistReceipt(ctx, receipt);
     return {
-      status: status === "INVALID_OUTPUT" || status === "TIMEOUT" || status === "POLICY_DENIED" ? ("fail" as const) : ("pass" as const),
+      status: finalStatus === "INVALID_OUTPUT" || finalStatus === "TIMEOUT" || finalStatus === "POLICY_DENIED" || finalStatus === "EXECUTION_ERROR" ? ("fail" as const) : ("pass" as const),
       data: {
         hits: hits ?? [],
         receiptPath,
