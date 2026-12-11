@@ -35,6 +35,10 @@ describe("query hygiene (C01 privacy)", () => {
     expect(checkQueryHygiene("modal dialog javascript:x").ok).toBe(false);
     expect(checkQueryHygiene("modal dialog!javascript:x").ok).toBe(false);
     expect(checkQueryHygiene("modal dialog a:bc").ok).toBe(false);
+  });
+  it("accepts legitimate CSS pseudo-class and custom-property queries (OBS-B-21)", () => {
+    expect(checkQueryHygiene("CSS pseudo-class:focus-visible").ok).toBe(true);
+    expect(checkQueryHygiene("container query layout").ok).toBe(true);
     expect(checkQueryHygiene("api_key=abc123").ok).toBe(false);
   });
   it("rejects overlong and empty queries", () => {
@@ -834,6 +838,11 @@ describe("reserved scan segments are case-insensitive (OBS-B-20)", () => {
       expect(d.refused[0]?.reason).toContain("excluded segment");
     }
     expect(classifyScope(["node_modules"]).accepted).toHaveLength(0);
+    /* OBS-B-22: Windows trailing-dot/space aliases never reach the FS */
+    for (const alias of ["node_modules.", "node_modules ", "node_modules..", "DIST."]) {
+      const d = classifyScope([alias]);
+      expect(d.accepted).toHaveLength(0);
+    }
     /* benign lookalikes are NOT refused — the match is a full segment, exact-name */
     const ok = classifyScope(["src/node_modules-docs"]);
     expect(ok.refused.filter((r) => r.reason.includes("excluded segment"))).toHaveLength(0);
@@ -845,11 +854,13 @@ describe("byte-level provider binding (OBS-E-16)", () => {
     const { resolveProvider, bindProviderIntegrity } = await import("../mwg/provider.ts");
     /* Two harness instances: the SAME decoded text for every file, but the
        served raw bytes differ — byte-exact binding must distinguish them. */
+    /* OBS-E-16: readFile must decode honestly — both byte sets decode to the
+       SAME string, so an implementation that regressed to string hashing
+       would compute EQUAL digests and fail this test. */
     const mkHarness = (bytes: Uint8Array) => ({
       paths: { root: () => "/" },
       workspace: {
-        readFile: async () => bytes.toString(),
-        /* decode equality: both byte sets decode to the same string below */
+        readFile: async () => Buffer.from(bytes).toString("utf8"),
         readFileBytes: async () => bytes,
       },
     });

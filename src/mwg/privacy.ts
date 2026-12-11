@@ -40,11 +40,22 @@ const EMAIL_LIKE = /[^\s@]+@[^\s@]+\.[^\s@]+/;
 const HOST_BOUNDARY = "(?:^|[\\s(\\[{<\"'`,;:])";
 const IPV4_LITERAL = new RegExp(HOST_BOUNDARY + "(?:\\d{1,3}\\.){3}\\d{1,3}(?=[\\s,.;:!?)\\]\"'`]|$)");
 const IPV6_LITERAL = new RegExp(HOST_BOUNDARY + "(?:\\[[0-9a-f:]+\\]|[0-9a-f]*(?::[0-9a-f]*){2,})(?=[\\s,.;:!?)\\]\"'`]|$)", "i");
-/* OBS-B-18 round-13: RFC 3986 scheme syntax — one ALPHA char minimum —
-   refused at ANY non-alphanumeric boundary (negative lookbehind), covering
-   punctuation a whitelist boundary class would miss (e.g. "!javascript:x",
-   "a:bc"). Generic capability phrases never contain scheme-shaped colons. */
-const URI_SCHEME = new RegExp("(?<![A-Za-z0-9])[a-z][a-z0-9+.-]*:[^\\s]", "i");
+/* OBS-B-18 round-13/obs-B-21 round-14: URI schemes are refused at any
+   boundary — but RFC 3986 scheme characters (+, -, .) also appear in
+   legitimate CSS capability syntax: "pseudo-class:focus-visible" and custom
+   properties are valid web-guidance queries, never resource locators. The
+   lookbehind therefore treats +, -, . as token-continuation characters: a
+   colon-terminated run is scheme-shaped only when NOT preceded by those
+   characters either — "javascript:x", "a:bc", "!data:…" stay refused while
+   hyphenated CSS tokens pass. Documented residual: exotic compound schemes
+   (git+ssh:) evade — acceptable, argv text is inert to the offline pin and
+   the refusal is defense-in-depth, never the primary isolation. The scheme
+   BODY is letters/digits only: RFC 3986's +/-/. scheme characters make
+   hyphenated CSS pseudo-classes syntactically indistinguishable from real
+   schemes, so the conservative-but-useful rule refuses the schemes that
+   actually matter (javascript, data, vbscript, file, ftp — none carry
+   punctuation) while CSS capability syntax stays searchable. */
+const URI_SCHEME = new RegExp("(?<![A-Za-z0-9+.-])[a-z][a-z0-9]*:[^\\s]", "i");
 
 /** Guidance queries are generic capability phrases (2–5 words recommended).
    Anything shaped like a path, URL, or credential is refused before spawn. */

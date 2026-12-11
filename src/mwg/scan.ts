@@ -58,7 +58,12 @@ export function classifyScope(paths: string[]): ScopeDecision {
        same excluded directories — NODE_MODULES IS node_modules there, so the
        reserved set applies case-insensitively everywhere (harmless extra
        conservatism on case-sensitive filesystems). */
-    const blocked = segments.find((s) => REFUSED_SEGMENTS.has(s.toLowerCase()));
+    /* OBS-B-22: Windows path normalization strips trailing dots and spaces —
+       "node_modules." IS node_modules there. Compare the Windows-canonical
+       form (lowercase, trailing dots/spaces stripped) so aliases never reach
+       the filesystem. Legitimate authored-source directories never end in a
+       dot or space, so the stripping is pure conservatism elsewhere. */
+    const blocked = segments.find((s) => REFUSED_SEGMENTS.has(s.toLowerCase().replace(/[. ]+$/, "")));
     if (blocked) {
       refused.push({ path: raw, reason: `excluded segment: ${blocked}` });
       continue;

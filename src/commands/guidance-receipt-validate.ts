@@ -25,7 +25,7 @@ export const command: CommandModule = {
      pin's executable bytes (including the pnpm .pnpm layout the resolution
      follows), not only the receipt store. The exported registry must carry
      every input that can change the verdict. */
-  reads: ["docs/guidance/receipts", "docs/guidance/evidence", "node_modules/modern-web-guidance", "node_modules/.pnpm"],
+  reads: ["docs/guidance/receipts", "docs/guidance/evidence", "node_modules/modern-web-guidance/**", "node_modules/.pnpm/**"],
   writes: [],
   async run(ctx: PluginContext, args: Record<string, unknown>) {
     const scopeRef = typeof args["scope"] === "string" && args["scope"].length > 0 ? args["scope"] : "workspace";
