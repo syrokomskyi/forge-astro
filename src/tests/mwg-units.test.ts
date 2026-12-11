@@ -143,6 +143,23 @@ describe("strict output parsing (pin exits 0 on errors)", () => {
     expect(parseSearchOutput('[{"id":"a"}]')).toBeNull();
     expect(parseSearchOutput('[{"id":1,"description":"b"}]')).toBeNull();
   });
+  it("OBS-A-38: empty-string hit id is INVALID_OUTPUT, never a SUCCESS receipt source", () => {
+    expect(parseSearchOutput('[{"id":"","description":"b"}]')).toBeNull();
+  });
+  it("OBS-A-38: empty-string scan guideId is INVALID_OUTPUT — producer/gate coherence", () => {
+    const scan = JSON.stringify({
+      targets: ["src"], totalFindings: 0, activeRuleCount: 1, scannedFileCount: 1, activeGuideCount: 1,
+      guides: [{ guideId: "", rules: [] }],
+    });
+    expect(parseScanOutput(scan)).toBeNull();
+  });
+  it("OBS-A-38: non-empty scan guideId still parses — positive control", () => {
+    const scan = JSON.stringify({
+      targets: ["src"], totalFindings: 0, activeRuleCount: 1, scannedFileCount: 1, activeGuideCount: 1,
+      guides: [{ guideId: "modern-web-best-practices", rules: [] }],
+    });
+    expect(parseScanOutput(scan)).not.toBeNull();
+  });
   it("scan output parses the pinned zero-finding shape as a valid empty scan", () => {
     const report = parseScanOutput(JSON.stringify({
       targets: ["src"], totalFindings: 0, guides: [], activeRuleCount: 52, activeGuideCount: 38, scannedFileCount: 1, skippedFileCount: 0,

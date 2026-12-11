@@ -426,7 +426,11 @@ export function parseSearchOutput(stdout: string): SearchHit[] | null {
     for (const item of parsed) {
       if (typeof item !== "object" || item === null) return null;
       const rec = item as Record<string, unknown>;
-      if (typeof rec["id"] !== "string" || typeof rec["description"] !== "string") return null;
+      /* OBS-A-38: empty-string ids pass type checks but mint receipts the gate
+         itself rejects ("guideIds entries must be non-empty strings") — producer
+         and gate must be coherent, so empty ids are INVALID_OUTPUT here. */
+      if (typeof rec["id"] !== "string" || (rec["id"] as string).length === 0) return null;
+      if (typeof rec["description"] !== "string") return null;
       hits.push({ id: rec["id"] as string, description: rec["description"] as string });
     }
     return hits;
@@ -467,7 +471,9 @@ export function parseScanOutput(stdout: string): ScanReport | null {
     for (const guide of parsed["guides"] as unknown[]) {
       if (typeof guide !== "object" || guide === null) return null;
       const g = guide as Record<string, unknown>;
-      if (typeof g["guideId"] !== "string") return null;
+      /* OBS-A-38: empty-string guideIds mint receipts the gate itself
+         rejects — non-empty required for producer/gate coherence. */
+      if (typeof g["guideId"] !== "string" || (g["guideId"] as string).length === 0) return null;
       if (!Array.isArray(g["rules"])) return null;
       for (const rule of g["rules"] as unknown[]) {
         if (typeof rule !== "object" || rule === null) return null;
