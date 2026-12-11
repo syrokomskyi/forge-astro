@@ -35,9 +35,23 @@ export const EVIDENCE_DIR = "docs/guidance/evidence";
 export async function persistOutputEvidence(ctx: PluginContext, output: string): Promise<string> {
   const digest = sha256hex(output);
   const rel = `${EVIDENCE_DIR}/${digest}.out`;
-  if (!(await ctx.workspace.exists(rel))) {
-    await ctx.workspace.writeFile(rel, output);
+  /* OBS-A-27: a content-addressed path already present is NOT proof of valid
+     content — corrupted or pre-planted bytes under the right name would let
+     the operation report success while the gate later rejects the evidence.
+     Existing bytes must re-digest to the path's own address, else fail loud. */
+  if (await ctx.workspace.exists(rel)) {
+    let existing: string | null = null;
+    try {
+      existing = await ctx.workspace.readFile(rel);
+    } catch {
+      existing = null;
+    }
+    if (existing === null || sha256hex(existing) !== digest) {
+      throw new Error(`evidence ${rel} exists but does not re-digest to its content address — corrupted or pre-planted evidence, refusing to persist`);
+    }
+    return rel;
   }
+  await ctx.workspace.writeFile(rel, output);
   return rel;
 }
 
@@ -45,9 +59,22 @@ export async function persistOutputEvidence(ctx: PluginContext, output: string):
    different content → a new file, never an overwrite. */
 export async function persistReceipt(ctx: PluginContext, receipt: MwgReceipt): Promise<string> {
   const rel = `${RECEIPT_DIR}/${receiptFileName(receipt)}`;
-  if (!(await ctx.workspace.exists(rel))) {
-    await ctx.workspace.writeFile(rel, JSON.stringify(receipt, null, 2) + "\n");
+  /* OBS-A-27: identical verification discipline for receipts — an existing
+     file must carry exactly the bytes this receipt serializes to. */
+  const expected = JSON.stringify(receipt, null, 2) + "\n";
+  if (await ctx.workspace.exists(rel)) {
+    let existing: string | null = null;
+    try {
+      existing = await ctx.workspace.readFile(rel);
+    } catch {
+      existing = null;
+    }
+    if (existing !== expected) {
+      throw new Error(`receipt ${rel} exists with differing bytes — immutable evidence collision, refusing to persist`);
+    }
+    return rel;
   }
+  await ctx.workspace.writeFile(rel, expected);
   return rel;
 }
 

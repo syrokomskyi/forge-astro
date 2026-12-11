@@ -98,11 +98,17 @@ export const command: CommandModule = {
        equality must never mask a byte-level content change. */
     const digestOf = (b: Uint8Array) => createHash("sha256").update(b).digest("hex");
     const fileDigestsBefore: Record<string, string> = {};
+    /* OBS-B-25 round-16: bytes must be bound to the validated path — the
+       read itself goes through the symlink-proof nofollow primitive. A host
+       lacking it cannot stage scan inputs safely; the scan fails closed. */
+    if (typeof ctx.workspace.readFileBytesNoFollow !== "function") {
+      return { status: "fail" as const, violations: [{ ruleId: "MWG-SCOPE-09", message: "workspace port lacks readFileBytesNoFollow — scan inputs cannot be bound to validated paths, fail-closed", severity: "blocking" as const }] };
+    }
     const fileBytes = new Map<string, Uint8Array>();
     let contentReadable = true;
     for (const f of expansion.files) {
       try {
-        const bytes = await ctx.workspace.readFileBytes(f);
+        const bytes = await ctx.workspace.readFileBytesNoFollow(f);
         fileBytes.set(f, bytes);
         fileDigestsBefore[f] = digestOf(bytes);
       } catch {
@@ -111,7 +117,7 @@ export const command: CommandModule = {
       }
     }
     if (!contentReadable) {
-      return { status: "fail" as const, violations: [{ ruleId: "MWG-SCOPE-05", message: "expanded scan files unreadable through the workspace port — content binding impossible, fail-closed", severity: "blocking" as const }] };
+      return { status: "fail" as const, violations: [{ ruleId: "MWG-SCOPE-05", message: "expanded scan files unreadable as stable regular files through the nofollow port — content binding impossible, fail-closed", severity: "blocking" as const }] };
     }
     /* OBS-B-25: TOCTOU elimination — the provider never reads the original
        paths. The byte-verified inputs are staged verbatim as workspace-owned
@@ -119,11 +125,32 @@ export const command: CommandModule = {
        reach argv. Replacing an original with a symlink mid-operation cannot
        redirect what the provider scans: the bytes it sees are exactly the
        bytes the receipt digests, by construction. */
-    const STAGE_DIR = ".forge/tmp/mwg/scan-stage";
+    /* OBS-B-26: the staging directory is unique per operation — a pre-planted
+       symlink cannot predict the path — and every ancestor component is
+       verified symlink-free before any write. writeFileBytes follows symlinks,
+       so unpredictability plus ancestor validation is the control; a symlinked
+       destination inside a fresh directory cannot pre-exist. */
+    const stageId = `${Date.now().toString(36)}-${createHash("sha256").update(String(Math.random())).digest("hex").slice(0, 12)}`;
+    const STAGE_DIR = `.forge/tmp/mwg/scan-stage/${stageId}`;
     const extOf = (p: string) => {
       const m = p.match(/\.[^./\\]+$/);
       return m ? m[0] : "";
     };
+    let stageChainClean = true;
+    for (const rel of [".forge", ".forge/tmp", ".forge/tmp/mwg", ".forge/tmp/mwg/scan-stage"]) {
+      try {
+        const st = await ctx.workspace.lstat(rel);
+        if (st.isSymbolicLink) {
+          stageChainClean = false;
+          break;
+        }
+      } catch {
+        /* missing — created as a real directory by writeFileBytes parents */
+      }
+    }
+    if (!stageChainClean) {
+      return { status: "fail" as const, violations: [{ ruleId: "MWG-SCOPE-08", message: "staging ancestor chain carries a symlinked component — snapshot isolation unverifiable, refused fail-closed", severity: "blocking" as const }] };
+    }
     const stagedToOriginal = new Map<string, string>();
     const stagedFiles: string[] = [];
     let stagingFailed = false;
@@ -179,9 +206,16 @@ export const command: CommandModule = {
        coverage accounting is fabrication-shaped, never a successful scan. */
     let coverageConsistent = true;
     if (report) {
+      /* OBS-A-25 round-16: strict reconciliation — no duplicate targets,
+         no empty coverage when inputs exist, counts coherent with the input
+         semantics. A scan that covered nothing is never a successful scan. */
       if (report.targets.some((t) => !stagedSet.has(t))) {
         coverageConsistent = false;
-      } else if (report.scannedFileCount > stagedFiles.length) {
+      } else if (new Set(report.targets).size !== report.targets.length) {
+        coverageConsistent = false;
+      } else if (report.targets.length === 0 || report.scannedFileCount === 0) {
+        coverageConsistent = false;
+      } else if (report.scannedFileCount > stagedFiles.length || report.scannedFileCount < report.targets.length) {
         coverageConsistent = false;
       }
     }
@@ -193,7 +227,7 @@ export const command: CommandModule = {
     let contentRaced = false;
     for (const f of expansion.files) {
       try {
-        if (digestOf(await ctx.workspace.readFileBytes(f)) !== fileDigestsBefore[f]) {
+        if (digestOf(await ctx.workspace.readFileBytesNoFollow(f)) !== fileDigestsBefore[f]) {
           contentRaced = true;
           break;
         }

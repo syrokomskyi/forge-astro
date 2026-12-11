@@ -7,12 +7,6 @@ concerns: code-mutation
 languagePolicy: ref(PREFERENCES.md)
 knowledge:
   - receipt-contract.md
-triggerPhrases:
-  - "implement a web ui feature"
-  - "add a component to the astro site"
-  - "modernize legacy markup"
-  - "build a dialog"
-  - "build a form"
 notApplicableWhen:
   - "the change is backend-only, config-only, copy-only, or test-only — no web platform behavior is authored"
   - "the workspace is not an Astro site stack"

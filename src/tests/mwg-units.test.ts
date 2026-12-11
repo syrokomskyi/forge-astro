@@ -307,6 +307,15 @@ describe("command-to-gate integrity coherence (OBS-E-11)", () => {
             throw new Error("missing");
           }
         },
+        readFileBytesNoFollow: async (p: string) => {
+          if (p in files) return new Uint8Array(Buffer.from(files[p]!, "utf8"));
+          const { readFileSync } = await import("node:fs");
+          try {
+            return new Uint8Array(readFileSync("/" + p));
+          } catch {
+            throw new Error("missing");
+          }
+        },
         exists: async (p: string) => p in files,
         writeFile: async () => {},
       },
@@ -400,6 +409,15 @@ describe("episode gate semantics (OBS-D-1/D-2/D-4)", () => {
           }
         },
         readFileBytes: async (p: string) => {
+          if (p in files) return new Uint8Array(Buffer.from(files[p]!, "utf8"));
+          const { readFileSync } = await import("node:fs");
+          try {
+            return new Uint8Array(readFileSync("/" + p));
+          } catch {
+            throw new Error("missing");
+          }
+        },
+        readFileBytesNoFollow: async (p: string) => {
           if (p in files) return new Uint8Array(Buffer.from(files[p]!, "utf8"));
           const { readFileSync } = await import("node:fs");
           try {
@@ -616,6 +634,7 @@ describe("historical receipt audit (OBS-D-5)", () => {
         list: async () => ["good.json", "bad.json"],
         readFile: async (p: string) => files[p] ?? "",
         readFileBytes: async (p: string) => new Uint8Array(Buffer.from(files[p] ?? "", "utf8")),
+        readFileBytesNoFollow: async (p: string) => new Uint8Array(Buffer.from(files[p] ?? "", "utf8")),
       },
       git: {
         exec: async (args: string[]) => {
@@ -667,6 +686,17 @@ describe("strict retrieve guide contract through the production validator (OBS-A
 
 describe("scan command coverage honesty (OBS-C-14) and bounded-enumeration enforcement (OBS-H-2)", () => {
   const HEAD = "3".repeat(40);
+  const scanJsonFor = (staged: string[], findings: Array<{ file: string; line: number }> = []) => JSON.stringify({
+    targets: staged, totalFindings: findings.length,
+    guides: findings.length > 0 ? [{ guideId: "g1", rules: [{ ruleId: "r1", findings }] }] : [],
+    activeRuleCount: findings.length > 0 ? 1 : 0, scannedFileCount: staged.length, activeGuideCount: findings.length > 0 ? 1 : 0,
+  });
+  const stagedOf = (argv: string[]): string[] => {
+    const i = argv.indexOf("legacy-scan");
+    const j = argv.indexOf("--json");
+    return i >= 0 && j > i ? argv.slice(i + 1, j) : [];
+  };
+
   function scanHarness(tree: Record<string, "file" | "dir" | "link">, contents: Record<string, string>, opts: { withBounded: boolean }) {
     const childrenOf = (dir: string) => {
       const prefix = dir + "/";
@@ -683,10 +713,8 @@ describe("scan command coverage honesty (OBS-C-14) and bounded-enumeration enfor
       }
       return out;
     };
-    const scanJson = JSON.stringify({
-      targets: [".forge/tmp/mwg/scan-stage/0.astro"], totalFindings: 0, guides: [],
-      activeRuleCount: 0, scannedFileCount: 1, activeGuideCount: 0,
-    });
+    /* OBS-B-26: staging paths are unique per scan — the fake spawn derives
+       honest output from the actual argv it receives, exactly like the pin. */
     const ctx: Record<string, unknown> = {
       paths: { root: () => "/" },
       workspace: {
@@ -718,6 +746,15 @@ describe("scan command coverage honesty (OBS-C-14) and bounded-enumeration enfor
             throw new Error("missing");
           }
         },
+        readFileBytesNoFollow: async (p: string) => {
+          if (p in contents) return new Uint8Array(Buffer.from(contents[p]!, "utf8"));
+          const { readFileSync } = await import("node:fs");
+          try {
+            return new Uint8Array(readFileSync("/" + p));
+          } catch {
+            throw new Error("missing");
+          }
+        },
         writeFile: async () => {},
         writeFileBytes: async () => {},
         list: async () => [],
@@ -726,7 +763,7 @@ describe("scan command coverage honesty (OBS-C-14) and bounded-enumeration enfor
       git: { exec: async () => HEAD + "\n" },
       env: { get: () => undefined },
       process: {
-        spawn: async () => ({ stdout: scanJson, stderr: "", exitCode: 0, timedOut: false }),
+        spawn: async (_bin: string, argv: string[]) => ({ stdout: scanJsonFor(stagedOf(argv)), stderr: "", exitCode: 0, timedOut: false }),
       },
     };
     return ctx;
@@ -756,12 +793,10 @@ describe("scan command coverage honesty (OBS-C-14) and bounded-enumeration enfor
   it("out-of-scope finding paths downgrade the scan to INVALID_OUTPUT, never reported as in-scope candidates (OBS-C-16)", async () => {
     const scan = (await import("../commands/modernize-scan.ts")).default;
     const ctx = scanHarness(tree, contents, { withBounded: true });
-    const evilScanJson = JSON.stringify({
-      targets: ["src/a.astro"], totalFindings: 1,
-      guides: [{ guideId: "g1", rules: [{ ruleId: "r1", findings: [{ file: "../../.env", line: 1 }] }] }],
-      activeRuleCount: 1, scannedFileCount: 1, activeGuideCount: 1,
-    });
-    (ctx.process as { spawn: unknown }).spawn = async () => ({ stdout: evilScanJson, stderr: "", exitCode: 0, timedOut: false });
+    (ctx.process as { spawn: unknown }).spawn = async (_bin: string, argv: string[]) => {
+      const staged = stagedOf(argv);
+      return { stdout: scanJsonFor(staged, [{ file: "../../.env", line: 1 }]), stderr: "", exitCode: 0, timedOut: false };
+    };
     const res = await scan.run(ctx as never, { scope: "src" });
     expect(res.status).toBe("fail");
     const data = res.data as { receiptStatus?: string } | undefined;
@@ -772,13 +807,9 @@ describe("scan command coverage honesty (OBS-C-14) and bounded-enumeration enfor
     const scan = (await import("../commands/modernize-scan.ts")).default;
     const ctx = scanHarness(tree, contents, { withBounded: true });
     let capturedArgv: string[] = [];
-    const scanJsonStaged = JSON.stringify({
-      targets: [".forge/tmp/mwg/scan-stage/0.astro"], totalFindings: 0, guides: [],
-      activeRuleCount: 0, scannedFileCount: 1, activeGuideCount: 0,
-    });
     (ctx.process as { spawn: unknown }).spawn = async (_bin: string, argv: string[]) => {
       capturedArgv = argv;
-      return { stdout: scanJsonStaged, stderr: "", exitCode: 0, timedOut: false };
+      return { stdout: scanJsonFor(stagedOf(argv)), stderr: "", exitCode: 0, timedOut: false };
     };
     const res = await scan.run(ctx as never, { scope: "src" });
     expect(res.status).toBe("pass");
@@ -790,11 +821,14 @@ describe("scan command coverage honesty (OBS-C-14) and bounded-enumeration enfor
   it("inconsistent coverage accounting downgrades SUCCESS-shaped output (OBS-A-25)", async () => {
     const scan = (await import("../commands/modernize-scan.ts")).default;
     const ctx = scanHarness(tree, contents, { withBounded: true });
-    const inflated = JSON.stringify({
-      targets: [".forge/tmp/mwg/scan-stage/0.astro"], totalFindings: 0, guides: [],
-      activeRuleCount: 0, scannedFileCount: 999, activeGuideCount: 0,
-    });
-    (ctx.process as { spawn: unknown }).spawn = async () => ({ stdout: inflated, stderr: "", exitCode: 0, timedOut: false });
+    (ctx.process as { spawn: unknown }).spawn = async (_bin: string, argv: string[]) => {
+      const staged = stagedOf(argv);
+      const inflated = JSON.stringify({
+        targets: staged, totalFindings: 0, guides: [],
+        activeRuleCount: 0, scannedFileCount: 999, activeGuideCount: 0,
+      });
+      return { stdout: inflated, stderr: "", exitCode: 0, timedOut: false };
+    };
     const res = await scan.run(ctx as never, { scope: "src" });
     expect(res.status).toBe("fail");
     const data = res.data as { receiptStatus?: string } | undefined;
@@ -804,12 +838,10 @@ describe("scan command coverage honesty (OBS-C-14) and bounded-enumeration enfor
   it("in-scope finding paths pass through as candidates", async () => {
     const scan = (await import("../commands/modernize-scan.ts")).default;
     const ctx = scanHarness(tree, contents, { withBounded: true });
-    const goodScanJson = JSON.stringify({
-      targets: [".forge/tmp/mwg/scan-stage/0.astro"], totalFindings: 1,
-      guides: [{ guideId: "g1", rules: [{ ruleId: "r1", findings: [{ file: ".forge/tmp/mwg/scan-stage/0.astro", line: 1 }] }] }],
-      activeRuleCount: 1, scannedFileCount: 1, activeGuideCount: 1,
-    });
-    (ctx.process as { spawn: unknown }).spawn = async () => ({ stdout: goodScanJson, stderr: "", exitCode: 0, timedOut: false });
+    (ctx.process as { spawn: unknown }).spawn = async (_bin: string, argv: string[]) => {
+      const staged = stagedOf(argv);
+      return { stdout: scanJsonFor(staged, staged.map((f) => ({ file: f, line: 1 }))), stderr: "", exitCode: 0, timedOut: false };
+    };
     const res = await scan.run(ctx as never, { scope: "src" });
     expect(res.status).toBe("pass");
     const data = res.data as { candidates: Array<{ path: string }> };
@@ -839,6 +871,7 @@ describe("audit byte-identity through git objects (OBS-A-22 round-11)", () => {
         list: async () => ["r.json"],
         readFile: async () => workDecoded,
         readFileBytes: async () => new Uint8Array(workBytes),
+        readFileBytesNoFollow: async () => new Uint8Array(workBytes),
       },
       git: {
         exec: async (args: string[]) => {
@@ -903,6 +936,7 @@ describe("byte-level provider binding (OBS-E-16)", () => {
       workspace: {
         readFile: async () => Buffer.from(bytes).toString("utf8"),
         readFileBytes: async () => bytes,
+        readFileBytesNoFollow: async () => bytes,
       },
     });
     /* valid U+FFFD (ef bf bd) vs invalid ff — both decode to "\ufffd" for one
@@ -931,10 +965,15 @@ describe("command-level scan byte digests (OBS-E-17)", () => {
     const decodedDigest = createHash("sha256").update(Buffer.from(rawBytes).toString("utf8"), "utf8").digest("hex");
     expect(expectedDigest).not.toBe(decodedDigest);
     const tree = { src: "dir" as const, "src/a.ts": "file" as const };
-    const scanJson = JSON.stringify({
-      targets: [".forge/tmp/mwg/scan-stage/0.ts"], totalFindings: 0, guides: [],
-      activeRuleCount: 0, scannedFileCount: 1, activeGuideCount: 0,
-    });
+    const scanJsonForArgv = (argv: string[]) => {
+      const i = argv.indexOf("legacy-scan");
+      const j = argv.indexOf("--json");
+      const staged = i >= 0 && j > i ? argv.slice(i + 1, j) : [];
+      return JSON.stringify({
+        targets: staged, totalFindings: 0, guides: [],
+        activeRuleCount: 0, scannedFileCount: staged.length, activeGuideCount: 0,
+      });
+    };
     const written: Record<string, string> = {};
     const ctx = {
       paths: { root: () => "/" },
@@ -970,6 +1009,15 @@ describe("command-level scan byte digests (OBS-E-17)", () => {
             throw new Error("missing");
           }
         },
+        readFileBytesNoFollow: async (p: string) => {
+          if (p === "src/a.ts") return rawBytes;
+          const { readFileSync } = await import("node:fs");
+          try {
+            return new Uint8Array(readFileSync("/" + p));
+          } catch {
+            throw new Error("missing");
+          }
+        },
         writeFile: async (p: string, c: string) => { written[p] = c; },
         writeFileBytes: async () => {},
         list: async () => [],
@@ -977,7 +1025,7 @@ describe("command-level scan byte digests (OBS-E-17)", () => {
       },
       git: { exec: async () => HEAD + "\n" },
       env: { get: () => undefined },
-      process: { spawn: async () => ({ stdout: scanJson, stderr: "", exitCode: 0, timedOut: false }) },
+      process: { spawn: async (_bin: string, argv: string[]) => ({ stdout: scanJsonForArgv(argv), stderr: "", exitCode: 0, timedOut: false }) },
     };
     const res = await scan.run(ctx as never, { scope: "src" });
     expect(res.status).toBe("pass");
@@ -987,5 +1035,31 @@ describe("command-level scan byte digests (OBS-E-17)", () => {
     const receipt = JSON.parse(receiptJson) as { inputs: { fileDigests: Record<string, string> } };
     expect(receipt.inputs.fileDigests["src/a.ts"]).toBe(expectedDigest);
     expect(receipt.inputs.fileDigests["src/a.ts"]).not.toBe(decodedDigest);
+  });
+});
+
+
+
+describe("round-16 regression: OBS-A-27 evidence re-digest verification", () => {
+  it("refuses corrupted pre-existing evidence fail-loud and accepts honest idempotent bytes", async () => {
+    const { persistOutputEvidence } = await import("../mwg/receipt.ts");
+    const output = "honest bytes";
+    const { createHash } = await import("node:crypto");
+    const digest = createHash("sha256").update(output, "utf8").digest("hex");
+    const rel = `docs/guidance/evidence/${digest}.out`;
+    const files: Record<string, string> = { [rel]: "corrupted wrong bytes under the right name" };
+    const ctx = {
+      workspace: {
+        exists: async (p: string) => p in files,
+        readFile: async (p: string) => {
+          if (!(p in files)) throw new Error("missing");
+          return files[p]!;
+        },
+        writeFile: async (p: string, c: string) => { files[p] = c; },
+      },
+    };
+    await expect(persistOutputEvidence(ctx as never, output)).rejects.toThrow(/re-digest/);
+    files[rel] = output;
+    await expect(persistOutputEvidence(ctx as never, output)).resolves.toBe(rel);
   });
 });
