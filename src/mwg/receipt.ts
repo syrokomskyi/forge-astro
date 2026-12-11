@@ -12,6 +12,7 @@ receipts never pass. NO_MATCH passes only with bounded-search evidence.
 import { createHash } from "node:crypto";
 import type { PluginContext } from "@warpgogol/forge/sdk";
 import { canonicalJson, MWG_POLICY, MWG_PIN_VERSION, type MwgReceipt } from "./types.ts";
+import { resolveProvider } from "./provider.ts";
 
 export const RECEIPT_DIR = "docs/guidance/receipts";
 
@@ -144,10 +145,29 @@ export async function validateScopeReceipts(ctx: PluginContext, scopeRef: string
   }
   if (currentRevision) {
     for (const s of scoped) {
-      if (s.receipt.revision !== null && s.receipt.revision !== currentRevision) {
+      /* OBS-D-1: every gate-eligible receipt must be revision-bound and
+         current — a null revision is unverifiable evidence, never a pass. */
+      if (s.receipt.revision === null || s.receipt.revision !== currentRevision) {
         violations.push({
           ruleId: "MWG-GATE-05",
-          message: `receipt ${s.path} answers revision ${s.receipt.revision.slice(0, 12)} but workspace is at ${currentRevision.slice(0, 12)} — stale evidence, re-run the operation`,
+          message: `receipt ${s.path} answers revision ${s.receipt.revision === null ? "none" : s.receipt.revision.slice(0, 12)} but workspace is at ${currentRevision.slice(0, 12)} — stale or unverifiable evidence, re-run the operation`,
+          severity: "blocking",
+          file: s.path,
+        });
+      }
+    }
+    if (violations.length > 0) return { status: "fail", scopeRef, violations };
+  }
+  /* Pin identity: the receipt's provider integrity must match the CURRENTLY
+     resolved pin — evidence from a different or since-changed provider
+     install never passes. */
+  const resolution = resolveProvider();
+  if (resolution.ok && resolution.integrity) {
+    for (const s of scoped) {
+      if (s.receipt.providerIntegrity !== resolution.integrity) {
+        violations.push({
+          ruleId: "MWG-GATE-06",
+          message: `receipt ${s.path} carries provider integrity ${s.receipt.providerIntegrity.slice(0, 12)}… but the installed pin digests ${resolution.integrity.slice(0, 12)}… — provider changed since evidence`,
           severity: "blocking",
           file: s.path,
         });

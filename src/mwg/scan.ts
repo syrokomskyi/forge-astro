@@ -34,8 +34,10 @@ export function classifyScope(paths: string[]): ScopeDecision {
   const accepted: string[] = [];
   const refused: Array<{ path: string; reason: string }> = [];
   for (const raw of paths) {
+    /* Normalize separators FIRST — a backslash absolute path must not become
+       a slash absolute path after the check (OBS-B-1). */
     const p = raw.replace(/\\/g, "/").replace(/^\.\//, "");
-    if (raw.startsWith("/") || /^[A-Za-z]:[\\/]/.test(raw)) {
+    if (raw.replace(/\\/g, "/").startsWith("/") || p.startsWith("/") || /^[A-Za-z]:(\/|\\)/.test(raw)) {
       refused.push({ path: raw, reason: "absolute path — scope must be workspace-relative" });
       continue;
     }
@@ -76,7 +78,7 @@ export interface Candidate {
 
 /** Stable candidate key: hash(rule, path, range, excerpt, revision). */
 export function candidateKey(finding: ScanFinding, revision: string): string {
-  const input = [finding.ruleId, finding.path, String(finding.line ?? 0), String(finding.column ?? 0), finding.excerpt ?? "", revision].join("");
+  const input = [finding.ruleId, finding.path, String(finding.line ?? 0), String(finding.column ?? 0), finding.excerpt ?? "", revision].join("\0");
   return createHash("sha256").update(input).digest("hex").slice(0, 20);
 }
 

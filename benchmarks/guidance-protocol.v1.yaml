@@ -58,3 +58,20 @@ rubric:
 calibrationFixtures:
   zeroSpend: true
   note: "calibration fixtures are synthetic and run offline; model trials are gated spend"
+  fixtures:
+    - id: CAL-01
+      kind: search-shape
+      input: "modal dialog"
+      expect: "JSON array of {id, description}; dialog-family ids present"
+    - id: CAL-02
+      kind: scan-zero-finding-shape
+      input: "synthetic clean html fixture"
+      expect: "targets/totalFindings/guides/activeRuleCount/activeGuideCount/scannedFileCount shape parses strictly"
+    - id: CAL-03
+      kind: receipt-gate
+      input: "missing receipt for scope"
+      expect: "gate fails closed with MWG-GATE-03"
+    - id: CAL-04
+      kind: receipt-gate
+      input: "revision-stale receipt for scope"
+      expect: "gate fails closed with MWG-GATE-05"

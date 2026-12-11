@@ -34,7 +34,8 @@ export function checkQueryHygiene(raw: string): QueryHygieneResult {
   if (PATH_LIKE.test(query) || SEPARATOR_TOKEN.test(query)) return { ok: false, reason: "query carries path-like content", query };
   if (URL_LIKE.test(query)) return { ok: false, reason: "query carries URL-like content", query };
   const words = query.split(" ").length;
-  if (words > 8) return { ok: false, reason: "query exceeds 8 words — guidance queries must be generic capability phrases", query };
+  if (words < 2) return { ok: false, reason: "query must be a generic 2-5 word capability phrase — single words are too broad", query };
+  if (words > 5) return { ok: false, reason: "query exceeds 5 words — guidance queries must be generic 2-5 word capability phrases", query };
   return { ok: true, reason: null, query };
 }
 

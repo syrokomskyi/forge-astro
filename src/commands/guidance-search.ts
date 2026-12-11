@@ -38,6 +38,12 @@ export const command: CommandModule = {
     const spawned = await spawnProvider(ctx, resolution.binPath, ["search", hygiene.query], MWG_POLICY.timeoutMs.search);
     const hits = spawned.overlimit ? null : parseSearchOutput(spawned.stdout);
     const status = spawned.timedOut ? "TIMEOUT" : spawned.overlimit ? "INVALID_OUTPUT" : hits === null ? "INVALID_OUTPUT" : hits.length === 0 ? "NO_MATCH" : "SUCCESS";
+    let revision: string | null = null;
+    try {
+      revision = (await ctx.git.exec(["rev-parse", "HEAD"])).trim() || null;
+    } catch {
+      revision = null;
+    }
     const receipt = buildReceipt({
       operation: "search",
       scopeRef,
@@ -48,6 +54,7 @@ export const command: CommandModule = {
       stdout: spawned.stdout,
       guideIds: hits?.map((h) => h.id) ?? [],
       errorCode: status === "SUCCESS" || status === "NO_MATCH" ? null : status,
+      revision,
       resolution,
     });
     const receiptPath = await persistReceipt(ctx, receipt);

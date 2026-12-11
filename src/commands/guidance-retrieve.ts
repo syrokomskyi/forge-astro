@@ -69,6 +69,12 @@ export const command: CommandModule = {
           : guideContent === null || errorLike || missingIds.length > 0
             ? "INVALID_OUTPUT"
             : "SUCCESS";
+    let revision: string | null = null;
+    try {
+      revision = (await ctx.git.exec(["rev-parse", "HEAD"])).trim() || null;
+    } catch {
+      revision = null;
+    }
     const receipt = buildReceipt({
       operation: "retrieve",
       scopeRef,
@@ -79,6 +85,7 @@ export const command: CommandModule = {
       stdout: outputDigestSource,
       guideIds: status === "SUCCESS" ? [...ids].sort() : [],
       errorCode: status === "SUCCESS" ? null : status,
+      revision,
       resolution,
     });
     const receiptPath = await persistReceipt(ctx, receipt);

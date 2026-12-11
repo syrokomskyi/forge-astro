@@ -61,7 +61,7 @@ export function resolveProvider(requireAnchor?: string): ProviderResolution {
    Nothing else inherits — no tokens, no user env, no machine identity. */
 export function mwgChildEnv(workspaceTmp?: string): Record<string, string> {
   const env: Record<string, string> = { DISABLE_TELEMETRY: "1" };
-  for (const key of ["PATH", "LANG", "LC_ALL", "LC_CTYPE", "HOME"]) {
+  for (const key of ["PATH", "LANG", "LC_ALL", "LC_CTYPE"]) {
     const v = process.env[key];
     if (typeof v === "string" && v.length > 0) env[key] = v;
   }
@@ -101,6 +101,14 @@ export async function spawnProvider(
      the ProcessPort spawn cwd default confirms it. TMPDIR is confined under
      that root so guide temp files stay inside workspace scope. */
   const workspaceTmp = pathResolve(process.cwd(), MWG_WORKSPACE_TMP);
+  /* The tmp dir must exist — the pin silently falls back to the system tmp
+     when its configured temp dir is absent (OBS-A-6). writeFile creates
+     parents through the workspace port. */
+  try {
+    await ctx.workspace.writeFile(`${MWG_WORKSPACE_TMP}/.keep`, "");
+  } catch {
+    /* best effort — a missing tmp surfaces as INVALID_OUTPUT downstream */
+  }
   const result = await ctx.process.spawn(process.execPath, [binPath, ...argv, "--telemetry=false"], { timeoutMs, env: mwgChildEnv(workspaceTmp) });
   const durationMs = Date.now() - started;
   const overlimit =
@@ -129,6 +137,7 @@ export interface ScanFinding {
 export interface ScanReport {
   findings: ScanFinding[];
   scannedFileCount: number;
+  /** -1 when the pin omits the field — unknown, never fabricated zero. */
   skippedFileCount: number;
   activeRuleCount: number;
   partialCoverage: boolean;
@@ -210,7 +219,7 @@ export function parseScanOutput(stdout: string): ScanReport | null {
     return {
       findings,
       scannedFileCount: parsed["scannedFileCount"] as number,
-      skippedFileCount: parsed["skippedFileCount"] as number,
+      skippedFileCount: typeof parsed["skippedFileCount"] === "number" ? parsed["skippedFileCount"] : -1,
       activeRuleCount: parsed["activeRuleCount"] as number,
       partialCoverage: true,
     };
@@ -233,8 +242,13 @@ export async function readGuideTempFile(
   printedPath: string,
 ): Promise<{ content: string; digest: string } | null> {
   try {
-    const base = printedPath.replace(/\\/g, "/").split("/").pop() ?? "";
-    if (!/^mwg-guide-[^/]*$/.test(base)) return null;
+    /* The printed path must point inside the designated workspace tmp root —
+       the pin prints absolute paths there because TMPDIR is confined. */
+    const normalized = printedPath.replace(/\\/g, "/");
+    const expectedRoot = pathResolve(process.cwd(), MWG_WORKSPACE_TMP).replace(/\\/g, "/") + "/";
+    if (!normalized.startsWith(expectedRoot)) return null;
+    const base = normalized.slice(expectedRoot.length);
+    if (!/^mwg-guide-[^/]*$/.test(base) || base.includes("/")) return null;
     const content = await ctx.workspace.readFile(`${MWG_WORKSPACE_TMP}/${base}`);
     if (Buffer.byteLength(content, "utf8") > MWG_POLICY.maxGuideFileBytes) return null;
     return { content, digest: sha256hex(content) };
