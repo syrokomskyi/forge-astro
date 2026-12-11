@@ -314,17 +314,20 @@ export const command: CommandModule = {
     } catch {
       revision = "unknown";
     }
-    const candidates = report ? normalizeCandidates(report.findings, revision) : [];
     /* OBS-C-16 round-15: every finding path must name a STAGED file the
-       provider was actually given — anything else is fabrication-shaped.
-       Trusted findings are then mapped back to their original workspace
-       paths; the candidates the command returns never carry stage names. */
+       provider was actually given — anything else is fabrication-shaped. */
     const stagedSet = new Set(stagedFiles);
-    const outOfScopeFindings = candidates.filter((c) => !stagedSet.has(c.path));
+    const rawFindings = report ? report.findings : [];
+    const outOfScopeFindings = rawFindings.filter((f) => !stagedSet.has(f.path));
     const outputScopeSafe = outOfScopeFindings.length === 0;
-    const trustedCandidates = outputScopeSafe
-      ? candidates.map((c) => ({ ...c, path: stagedToOriginal.get(c.path) ?? c.path }))
+    /* OBS-A-60 round-10: candidate keys derive from the ORIGINAL workspace
+       path — remap before normalizeCandidates so keys are stable across
+       invocations and coherent with returned paths. Keys from random
+       per-invocation stage paths are unstable and irreproducible. */
+    const remappedFindings = outputScopeSafe
+      ? rawFindings.map((f) => ({ ...f, path: stagedToOriginal.get(f.path) ?? f.path }))
       : [];
+    const trustedCandidates = outputScopeSafe ? normalizeCandidates(remappedFindings, revision) : [];
     /* OBS-A-25: coverage claims must reconcile with the inputs the provider
        was given — targets entries must be strings naming staged files and
        scannedFileCount can never exceed the input count. Inconsistent
@@ -382,7 +385,7 @@ export const command: CommandModule = {
       exitCode: spawned.exitCode,
       durationMs: spawned.durationMs,
       stdout: spawned.stdout,
-      guideIds: [...new Set(candidates.flatMap((c) => c.guideIds))].sort(),
+      guideIds: [...new Set(trustedCandidates.flatMap((c) => c.guideIds))].sort(),
       errorCode: finalStatus === "SUCCESS" ? null : finalStatus,
       resolution,
     });

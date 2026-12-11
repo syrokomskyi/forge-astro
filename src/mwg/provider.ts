@@ -478,7 +478,9 @@ export function parseScanOutput(stdout: string): ScanReport | null {
       for (const rule of g["rules"] as unknown[]) {
         if (typeof rule !== "object" || rule === null) return null;
         const r = rule as Record<string, unknown>;
-        if (typeof r["ruleId"] !== "string") return null;
+        /* OBS-A-61: empty-string ruleIds collapse rule identity in candidate
+           keys — non-empty required, same doctrine as A-38. */
+        if (typeof r["ruleId"] !== "string" || (r["ruleId"] as string).length === 0) return null;
         if (!Array.isArray(r["findings"])) return null;
         for (const f of r["findings"] as unknown[]) {
           if (typeof f !== "object" || f === null) return null;

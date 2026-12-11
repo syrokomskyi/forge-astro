@@ -153,6 +153,14 @@ describe("strict output parsing (pin exits 0 on errors)", () => {
     });
     expect(parseScanOutput(scan)).toBeNull();
   });
+  it("OBS-A-61: empty-string ruleId is INVALID_OUTPUT; non-empty passes", () => {
+    const mk = (ruleId: string) => JSON.stringify({
+      targets: ["src"], totalFindings: 1, activeRuleCount: 1, scannedFileCount: 1, activeGuideCount: 1,
+      guides: [{ guideId: "g", rules: [{ ruleId, findings: [{ file: "src/a.ts", line: 1, message: "m", lineContent: "x" }] }] }],
+    });
+    expect(parseScanOutput(mk(""))).toBeNull();
+    expect(parseScanOutput(mk("rule-1"))).not.toBeNull();
+  });
   it("OBS-A-38: non-empty scan guideId still parses — positive control", () => {
     const scan = JSON.stringify({
       targets: ["src"], totalFindings: 0, activeRuleCount: 1, scannedFileCount: 1, activeGuideCount: 1,
@@ -1210,9 +1218,20 @@ describe("scan command coverage honesty (OBS-C-14) and bounded-enumeration enfor
     };
     const res = await scan.run(ctx as never, { scope: "src" });
     expect(res.status).toBe("pass");
-    const data = res.data as { candidates: Array<{ path: string }> };
+    const data = res.data as { candidates: Array<{ path: string; key: string; ruleId: string; line: number | null; excerpt: string | null; guideIds: string[]; column: number | null; message: string }> };
     expect(data.candidates).toHaveLength(1);
     expect(data.candidates[0]?.path).toBe("src/a.astro");
+    /* OBS-A-60 round-10: the key must be reproducible by a consumer from the
+       RETURNED candidate (original workspace path) — keys computed from
+       random stage paths never reproduce. */
+    const c = data.candidates[0]!;
+    const revision = HEAD;
+    const recomputed = candidateKey({ ruleId: c.ruleId, path: c.path, line: c.line, column: c.column, excerpt: c.excerpt, message: c.message, guideIds: c.guideIds }, revision);
+    expect(c.key).toBe(recomputed);
+    /* and stable across invocations: a second scan yields the identical key */
+    const res2 = await scan.run(ctx as never, { scope: "src" });
+    const data2 = res2.data as { candidates: Array<{ key: string }> };
+    expect(data2.candidates[0]?.key).toBe(c.key);
   });
 });
 
