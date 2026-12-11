@@ -90,6 +90,11 @@ export interface SpawnResult {
    is surfaced, never truncated-and-passed. */
 export const MWG_WORKSPACE_TMP = ".forge/tmp/mwg";
 
+/** Absolute path of the child wrapper shipped inside this plugin. */
+export function childWrapperPath(): string {
+  return new URL("./child-wrapper.js", import.meta.url).pathname;
+}
+
 export async function spawnProvider(
   ctx: PluginContext,
   binPath: string,
@@ -109,7 +114,11 @@ export async function spawnProvider(
   } catch {
     /* best effort — a missing tmp surfaces as INVALID_OUTPUT downstream */
   }
-  const result = await ctx.process.spawn(process.execPath, [binPath, ...argv, "--telemetry=false"], { timeoutMs, env: mwgChildEnv(workspaceTmp) });
+  /* Invocation goes through the child wrapper: env isolation is enforced
+     INSIDE the child before the provider bin loads — host-independent, so
+     consumers on any forge version get the privacy contract (the SDK env
+     contract remains as defense-in-depth on hosts that honor it). */
+  const result = await ctx.process.spawn(process.execPath, [childWrapperPath(), binPath, workspaceTmp, ...argv], { timeoutMs, env: mwgChildEnv(workspaceTmp) });
   const durationMs = Date.now() - started;
   const overlimit =
     Buffer.byteLength(result.stdout, "utf8") > MWG_POLICY.maxStdoutBytes ||
