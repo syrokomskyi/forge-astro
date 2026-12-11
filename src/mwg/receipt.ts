@@ -88,6 +88,9 @@ export function validateReceiptContent(content: string, path: string): ReceiptVa
     if (!(field in parsed)) problems.push(`missing field: ${field}`);
   }
   if (!VALID_STATUSES.has(parsed["status"] as string)) problems.push(`unknown status: ${String(parsed["status"])}`);
+  /* OBS-C-13: the operation is a closed enum — an unknown operation's input
+     shape and gate semantics are undefined, so the receipt never validates. */
+  if (!["search", "retrieve", "legacy-scan"].includes(parsed["operation"] as string)) problems.push(`unknown operation: ${String(parsed["operation"])}`);
   if (!Array.isArray(parsed["guideIds"])) {
     problems.push("guideIds not an array");
   } else if ((parsed["guideIds"] as unknown[]).some((g) => typeof g !== "string" || g.length === 0)) {
@@ -322,7 +325,11 @@ export async function validateScopeReceipts(ctx: PluginContext, scopeRef: string
     scopedCurrent
       .filter((s) => s.receipt.operation === "search" && s.receipt.status === "NO_MATCH")
       .map((s) => (s.receipt.inputs as Record<string, unknown>)["query"])
-      .filter((q): q is string => typeof q === "string"),
+      .filter((q): q is string => typeof q === "string")
+      /* OBS-A-19 round-9: dedupe NORMALIZED values — the same canonicalization
+         checkQueryHygiene applies before spawn — so whitespace-equivalent
+         queries can never mint fake distinctness. */
+      .map((q) => q.trim().replace(/\s+/g, " ")),
   );
   const boundedNoMatch = noMatchQueries.size >= 2;
   /* Pin identity: the receipt's provider integrity must match the CURRENTLY

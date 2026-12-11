@@ -30,7 +30,7 @@ const URL_LIKE = /(?:https?:\/\/|www\.)/i;
    token with dot-separated alphanumeric labels ending in an alpha-only label
    of 2+ chars is domain-shaped (example.com, example.co.uk, example.cloud,
    whatever the next TLD is). Generic guidance phrases never need dots. */
-const BARE_DOMAIN = /(?:^|[\s(\[{<"\'`,;])[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*\.[a-z]{2,}(?:\/[^\s]*)?(?=[\s,.;:!?)\]"'`]|$)/i;
+const BARE_DOMAIN = /(?:^|[\s(\[{<"\'`,;:])[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*\.[a-z]{2,}(?:\/[^\s]*)?(?=[\s,.;:!?)\]"'`]|$)/i;
 const EMAIL_LIKE = /[^\s@]+@[^\s@]+\.[^\s@]+/;
 const URI_SCHEME = /(?:^|\s)[a-z][a-z0-9+.-]{1,20}:[^\s]/i;
 

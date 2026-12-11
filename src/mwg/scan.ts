@@ -173,6 +173,20 @@ export async function expandScopeEntries(
       refused.push({ path: dir, reason: "unreadable directory" });
       return;
     }
+    /* OBS-H-2 round-9: bound per-directory processing BEFORE iterating —
+       the port materializes the entry array, but plugin-side work (lstat,
+       recursion) never exceeds the remaining budget even for one huge flat
+       directory. Residual documented honestly: port-internal enumeration
+       memory for a single gigantic directory is the SDK port's contract. */
+    const budgetLeft = Math.min(cap - files.length, SCAN_VISITED_CAP - visited);
+    if (budgetLeft <= 0) {
+      truncated = true;
+      return;
+    }
+    if (items.length > budgetLeft) {
+      truncated = true;
+      items = items.slice(0, budgetLeft);
+    }
     for (const item of items) {
       visited += 1;
       if (files.length >= cap || visited >= SCAN_VISITED_CAP) {

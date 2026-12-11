@@ -58,6 +58,14 @@ export const command: CommandModule = {
         violations.push({ ruleId: "MWG-AUDIT-03", message: `unparseable committed receipt ${path}`, severity: "blocking", file: path });
         continue;
       }
+      /* OBS-A-22: read the CURRENT bytes once — the immutability check
+         below compares them against the blob at the introducing commit. */
+      let currentBytes: string | null = null;
+      try {
+        currentBytes = await ctx.workspace.readFile(path);
+      } catch {
+        currentBytes = null;
+      }
       /* The commit that introduced this exact file path. */
       let introducing: string | null = null;
       let gitFailed = false;
@@ -103,6 +111,36 @@ export const command: CommandModule = {
       /* Root-commit edge: a receipt committed in the very first commit carries
          the pre-history null revision expectation — treated as inconsistent
          unless revision is null. */
+      /* OBS-A-22: immutability verification — the receipt bytes at the
+         introducing commit must equal the current worktree bytes exactly.
+         Receipts are write-once evidence: any post-introduction edit is
+         tampering, whether or not the revision binding still holds. */
+      if (currentBytes !== null) {
+        let introBytes: string | null = null;
+        let blobFailed = false;
+        try {
+          introBytes = await ctx.git.exec(["show", `${introducing}:${path}`]);
+        } catch {
+          blobFailed = true;
+        }
+        if (blobFailed) {
+          violations.push({ ruleId: "MWG-AUDIT-02", message: `blob lookup failed for ${path} at its introducing commit — immutability unverifiable`, severity: "blocking", file: path });
+          continue;
+        }
+        /* git-exec output may carry a trailing newline artifact depending on
+           the port; compare exact bytes after normalizing one trailing
+           newline — the receipt files are themselves newline-terminated. */
+        const norm = (x: string) => x.replace(/\n$/, "");
+        if (introBytes !== null && norm(introBytes) !== norm(currentBytes)) {
+          violations.push({
+            ruleId: "MWG-AUDIT-05",
+            message: `receipt ${path} bytes differ from the blob at its introducing commit — immutable evidence was modified after introduction`,
+            severity: "blocking",
+            file: path,
+          });
+          continue;
+        }
+      }
       const consistent = parent !== null ? receiptRevision === parent : receiptRevision === null;
       results.push({ path, introducingCommit: introducing, parentOfIntroducing: parent, receiptRevision, consistent, note: consistent ? "historical invariant holds" : "revision does not match the introducing commit's parent" });
       if (!consistent) {

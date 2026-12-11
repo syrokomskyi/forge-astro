@@ -247,6 +247,10 @@ describe("query hygiene punctuation-adjacent domains (OBS-B-13)", () => {
   it("still refuses whitespace and punctuation-terminated domains (OBS-B-5)", () => {
     expect(checkQueryHygiene("modal dialog at example.com, please").ok).toBe(false);
   });
+  it("refuses colon-adjacent and backtick-adjacent domains (OBS-B-15/B-13 round-9)", () => {
+    expect(checkQueryHygiene("modal dialog :example.com").ok).toBe(false);
+    expect(checkQueryHygiene("modal dialog `example.com`").ok).toBe(false);
+  });
   it("still accepts generic capability phrases", () => {
     expect(checkQueryHygiene("modal dialog").ok).toBe(true);
     expect(checkQueryHygiene("responsive image loading").ok).toBe(true);
@@ -491,6 +495,8 @@ describe("historical receipt audit (OBS-D-5)", () => {
           if (joined.includes("log") && joined.includes("good.json")) return COMMIT + "\n";
           if (joined.includes("log") && joined.includes("bad.json")) return COMMIT + "\n";
           if (joined.includes("rev-list")) return COMMIT + " " + PARENT + "\n";
+          if (joined.includes("show") && joined.includes("good.json")) return files["docs/guidance/receipts/good.json"] ?? "";
+          if (joined.includes("show") && joined.includes("bad.json")) return files["docs/guidance/receipts/bad.json"] ?? "";
           throw new Error("unexpected");
         },
       },

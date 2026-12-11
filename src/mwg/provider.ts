@@ -285,13 +285,18 @@ export function parseScanOutput(stdout: string): ScanReport | null {
     if (!Array.isArray(parsed["targets"])) return null;
     if (typeof parsed["totalFindings"] !== "number") return null;
     if (!Array.isArray(parsed["guides"])) return null;
-    if (typeof parsed["activeRuleCount"] !== "number" || typeof parsed["scannedFileCount"] !== "number") return null;
+    /* OBS-A-21: count fields are non-negative integers — fractional or
+       negative coverage counts are fabrication-shaped, never valid output. */
+    for (const countKey of ["activeRuleCount", "scannedFileCount", "activeGuideCount"] as const) {
+      const v = parsed[countKey];
+      if (typeof v !== "number" || !Number.isInteger(v) || v < 0) return null;
+    }
     /* Every documented accounting field is required — missing coverage fields
        mean fabricated coverage, not zero (OBS-A-4). */
     if (typeof parsed["activeGuideCount"] !== "number") return null;
     /* skippedFileCount is not emitted by the pin in the zero-finding shape —
        optional, but validated when present. */
-    if ("skippedFileCount" in parsed && typeof parsed["skippedFileCount"] !== "number") return null;
+    if ("skippedFileCount" in parsed && (typeof parsed["skippedFileCount"] !== "number" || !Number.isInteger(parsed["skippedFileCount"] as number) || (parsed["skippedFileCount"] as number) < 0)) return null;
     const findings: ScanFinding[] = [];
     for (const guide of parsed["guides"] as unknown[]) {
       if (typeof guide !== "object" || guide === null) return null;

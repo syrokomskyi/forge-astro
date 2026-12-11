@@ -130,4 +130,58 @@ describe("packed artifact executes in a clean consumer install", () => {
     expect(stale.status).toBe("fail");
     expect((stale.violations ?? []).map((v: { ruleId: string }) => v.ruleId)).toEqual(["MWG-GATE-05"]);
   }, 300000);
+
+  it("RETRIEVE command invoked end-to-end persists a receipt the gate accepts (OBS-E-11 round-9)", async () => {
+    const consumer = installConsumer();
+    expect(consumer, "consumer install failed").not.toBeNull();
+    if (!consumer) return;
+    execFileSync("git", ["init", "-q"], { cwd: consumer, timeout: 30000 });
+    writeFileSync(join(consumer, "seed.txt"), "seed\n");
+    execFileSync("git", ["add", "-A"], { cwd: consumer, timeout: 30000 });
+    execFileSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "seed"], { cwd: consumer, timeout: 30000 });
+    /* Full real-port harness: command-time creation and gate-time verification
+       run over the same real workspace — nothing handcrafted. */
+    const { lstatSync, readlinkSync } = await import("node:fs");
+    const realSpawn = async (cmd: string, argv: string[], opts: { timeoutMs?: number; env?: Record<string, string> }) => {
+      const { spawnSync } = await import("node:child_process");
+      const r = spawnSync(cmd, argv, { timeout: opts?.timeoutMs ?? 30000, env: opts?.env, encoding: "utf8", maxBuffer: 16 * 1024 * 1024, cwd: consumer });
+      return { stdout: r.stdout ?? "", stderr: r.stderr ?? "", exitCode: typeof r.status === "number" ? r.status : null };
+    };
+    const harnessCtx = {
+      paths: { root: () => consumer },
+      workspace: {
+        readFile: async (p: string) => readFileSync(join(consumer, p), "utf8"),
+        writeFile: async (p: string, c: string) => {
+          const { mkdirSync: md } = await import("node:fs");
+          md(join(consumer, p, ".."), { recursive: true });
+          writeFileSync(join(consumer, p), c);
+        },
+        exists: async (p: string) => existsSync(join(consumer, p)),
+        list: async (d: string) => readdirSync(join(consumer, d)),
+        readdir: async (d: string) => readdirSync(join(consumer, d), { withFileTypes: true }).map((e) => ({ name: e.name, isFile: e.isFile(), isDirectory: e.isDirectory() })),
+        lstat: async (p: string) => {
+          const st = lstatSync(join(consumer, p));
+          return { size: st.size, mtimeMs: st.mtimeMs, isDirectory: st.isDirectory(), isSymbolicLink: st.isSymbolicLink(), isFile: st.isFile() };
+        },
+        readlink: async (p: string) => readlinkSync(join(consumer, p)),
+      },
+      git: { exec: async (args: string[]) => execFileSync("git", args, { cwd: consumer, encoding: "utf8", timeout: 30000 }) },
+      process: { spawn: realSpawn },
+      env: { get: (k: string) => process.env[k] },
+    };
+    /* Invoke the PACKED retrieve command exactly as a consumer would. */
+    const retrieve = (await import(join(consumer, "node_modules", "@warpgogol", "forge-astro", "dist", "commands", "guidance-retrieve.js"))).default;
+    const result = await retrieve.run(harnessCtx, { ids: "dialog", scope: "src/components" });
+    expect(result.status).toBe("pass");
+    const receiptPath = (result.data as { receiptPath?: string }).receiptPath;
+    expect(typeof receiptPath).toBe("string");
+    /* The persisted receipt must exist verbatim in the consumer workspace. */
+    expect(existsSync(join(consumer, receiptPath as string))).toBe(true);
+    /* Now the gate over the same workspace — the integrity the command bound
+       at creation must be the integrity the gate verifies at validation. */
+    const gate = (await import(join(consumer, "node_modules", "@warpgogol", "forge-astro", "dist", "commands", "guidance-receipt-validate.js"))).default;
+    const passing = await gate.run(harnessCtx, { scope: "src/components" });
+    expect(JSON.stringify(passing.violations ?? [])).toBe("[]");
+    expect(passing.status).toBe("pass");
+  }, 300000);
 });
