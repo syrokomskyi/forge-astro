@@ -233,9 +233,13 @@ describe("packed artifact executes in a clean consumer install", () => {
        stamp is applied early, exactly what the cut will produce. The copy
        lives inside the monorepo node_modules scratch space so upward module
        resolution finds the CLI's real dependencies. */
-    const hostScratch = join(__dirname, "..", "..", "..", "..", "node_modules", ".tmp-e13-host");
+    /* OBS-E-19 final-round: the scratch path is unique per run — the fixed
+       path with a blanket rmSync could erase pre-existing workspace data
+       that this test did not create. A unique directory never pre-exists,
+       so nothing is ever deleted here. */
+    const { randomBytes } = await import("node:crypto");
+    const hostScratch = join(__dirname, "..", "..", "..", "..", "node_modules", `.tmp-e13-host-${process.pid}-${randomBytes(4).toString("hex")}`);
     const { cpSync, rmSync, symlinkSync } = await import("node:fs");
-    rmSync(hostScratch, { recursive: true, force: true });
     mkdirSync(hostScratch, { recursive: true });
     const forgePkgDir = join(__dirname, "..", "..", "..", "forge");
     /* OBS-E-14: certification must not stamp a STALE core dist — build forge
@@ -277,6 +281,8 @@ describe("packed artifact executes in a clean consumer install", () => {
        here, so audit reports them as live-episode artifacts, never violations. */
     const audited = runForge(["astro.guidance.receipt.audit"]);
     expect(audited.exitCode, `audit failed: ${audited.stdout.slice(-600)}`).toBe(0);
+    /* cleanup removes ONLY this run's unique self-created scratch — never
+       a fixed path that could carry pre-existing data (OBS-E-19). */
     rmSync(hostScratch, { recursive: true, force: true });
   }, 300000);
 

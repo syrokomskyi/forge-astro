@@ -240,9 +240,14 @@ export async function tmpComponentsClean(ctx: PluginContext): Promise<boolean> {
   for (const rel of [".forge", ".forge/tmp", MWG_WORKSPACE_TMP]) {
     try {
       const st = await ctx.workspace.lstat(rel);
-      if (st.isSymbolicLink) return false;
-    } catch {
-      /* missing — created as a real directory downstream */
+      /* OBS-B-54 final-round: a non-directory component (e.g. .forge/tmp/mwg
+         as a regular file) means the provider's tmp redirection falls back
+         outside the workspace boundary — existing components must be REAL
+         directories, and only confirmed ENOENT is absence; every other lstat
+         failure leaves the chain unverifiable and refuses the spawn. */
+      if (st.isSymbolicLink || !st.isDirectory) return false;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== "ENOENT") return false;
     }
   }
   return true;

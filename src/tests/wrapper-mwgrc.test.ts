@@ -43,6 +43,16 @@ describe(".mwgrc merge refusal prevents spawn (OBS-B-4/E-5)", () => {
           readFile: async (p: string) => files[p] ?? "",
           readFileBytes: async (p: string) => new Uint8Array(Buffer.from(files[p] ?? "", "utf8")),
           writeFile: async () => {},
+          /* honest lstat double (OBS-B-54): absent paths throw ENOENT-shaped
+             errors exactly as the real filesystem does — a plain Error would
+             be an unverifiable chain and refuse the spawn. */
+          lstat: async (p: string) => {
+            if (p in files) return { isSymbolicLink: false, isFile: true, isDirectory: false, size: files[p]!.length, mtimeMs: 0 };
+            const err = new Error(`ENOENT: no such file or directory, lstat '${p}'`) as NodeJS.ErrnoException;
+            err.code = "ENOENT";
+            throw err;
+          },
+          readlink: async () => { const err = new Error("EINVAL") as NodeJS.ErrnoException; err.code = "EINVAL"; throw err; },
         },
         process: { spawn: async () => { spawned = true; return { stdout: "", stderr: "", exitCode: 0 }; } },
       },

@@ -69,7 +69,17 @@ export const command: CommandModule = {
        (large output). Validate the temp-file contract before trusting it. */
     let outputDigestSource = spawned.stdout;
     let guideContent: string | null = null;
-    const tmpMatch = spawned.stdout.match(/(?:written to|saved to|file:)\s*(\S*mwg-guide-\S+)/i) ?? spawned.stdout.trim().match(/^(\/\S*mwg-guide-\S+)$/);
+    /* OBS-A-35 final-round: the capture runs to END OF LINE, never \S+ —
+       workspace paths containing spaces otherwise truncate to a fragment and
+       retrieval fails closed for a legitimate large guide. Over-capture is
+       safe: readGuideTempFile validates basename shape, containment, symlink
+       freedom, and size, so trailing junk fails closed rather than misreading. */
+    /* The pin's redirection line carries trailing prose ("... to prevent CLI
+       stdout truncation.") — capture ends at the guide FILENAME boundary, which
+       is spaceless by contract, while directory portions may carry spaces.
+       Under-capture fails closed through readGuideTempFile validation. */
+    const tmpMatch = spawned.stdout.match(/(?:written to|saved to|file:)\s*(\S(?:.*?)mwg-guide-[\w-]+\.[a-z0-9]+)/i)
+      ?? spawned.stdout.trim().match(/^(.+mwg-guide-[\w-]+\.[a-z0-9]+)\s*$/);
     if (tmpMatch) {
       const tmp = await readGuideTempFile(ctx, tmpMatch[1]!);
       if (tmp) {

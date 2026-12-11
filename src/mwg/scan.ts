@@ -79,14 +79,12 @@ export function classifyScope(paths: string[]): ScopeDecision {
       refused.push({ path: raw, reason: "secrets-shaped path" });
       continue;
     }
-    /* Extensionless entries are directory CANDIDATES only — expansion decides
-       by lstat. An extensionless regular file (src/.ssh/id_rsa) is never
-       scannable and never reaches the provider (OBS-B-11). */
-    const isDirish = !extOf(p);
-    if (!isDirish && !SCANNABLE_EXTENSIONS.has(extOf(p))) {
-      refused.push({ path: raw, reason: `unsupported extension: ${extOf(p) || "none"}` });
-      continue;
-    }
+    /* OBS-A-34 final-round: extension judgment is DEFERRED to filesystem
+       inspection in expandScopeEntries — lexically a dotted name may be a
+       valid directory (src/components.v2), and refusing here would make
+       directory expansion impossible for any suffixed directory. Expansion
+       lstats every entry: directories are walked regardless of suffix;
+       regular files must still carry a scannable extension (OBS-B-11). */
     accepted.push(p);
   }
   return { accepted, refused };

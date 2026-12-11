@@ -232,9 +232,28 @@ describe("scan scope enforcement (C04)", () => {
     const d = classifyScope(["src/.env.local", "secrets/keys.ts"]);
     expect(d.accepted).toHaveLength(0);
   });
-  it("refuses unsupported extensions", () => {
-    const d = classifyScope(["assets/logo.png"]);
-    expect(d.accepted).toHaveLength(0);
+  it("defers extension validation to expansion — dotted directories stay candidates (OBS-A-34)", async () => {
+    /* lexical classification no longer refuses unsupported extensions:
+       a dotted name may be a directory; expansion enforces the extension
+       allowlist on regular files after lstat. */
+    const d = classifyScope(["assets/logo.png", "src/components.v2"]);
+    expect(d.accepted).toHaveLength(2);
+    const { expandScopeEntries } = await import("../mwg/scan.ts");
+    const io = {
+      lstat: async (p: string) => {
+        if (p === "assets/logo.png") return { isSymbolicLink: false, isFile: true, isDirectory: false };
+        if (p === "src/components.v2" || p === "src") return { isSymbolicLink: false, isFile: false, isDirectory: true };
+        if (p === "src/components.v2" ) return { isSymbolicLink: false, isFile: false, isDirectory: true };
+        throw Object.assign(new Error("missing"), { code: "ENOENT" });
+      },
+      readdir: async () => [],
+      readdirBounded: async () => ({ entries: [], truncated: false }),
+    };
+    const out = await expandScopeEntries(["assets/logo.png"], io as never);
+    expect(out.files).toHaveLength(0);
+    expect(out.refused.some((r) => r.reason.includes("unsupported extension"))).toBe(true);
+    const out2 = await expandScopeEntries(["src/components.v2"], io as never);
+    expect(out2.refused.filter((r) => r.path === "src/components.v2" && r.reason.includes("unsupported extension"))).toHaveLength(0);
   });
 });
 
