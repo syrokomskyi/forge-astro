@@ -8,7 +8,7 @@ the validated contract. The receipt binds exact output digests.
 <CHANGE_SUMMARY><item>RFC-0059: initial.</item></CHANGE_SUMMARY>
 */
 import type { CommandModule, PluginContext } from "@warpgogol/forge/sdk";
-import { resolveProvider, spawnProvider, buildReceipt, readGuideTempFile } from "../mwg/provider.ts";
+import { resolveProvider, spawnProvider, buildReceipt, readGuideTempFile, validateRetrieveOutput } from "../mwg/provider.ts";
 import { persistReceipt, persistOutputEvidence } from "../mwg/receipt.ts";
 import { checkScopeRef } from "../mwg/privacy.ts";
 import { MWG_POLICY } from "../mwg/types.ts";
@@ -24,7 +24,7 @@ export const command: CommandModule = {
     scope: { kind: "string", required: false, description: "scopeRef the receipt answers for" },
   },
   reads: ["node_modules/modern-web-guidance", ".mwgrc", ".forge/tmp/mwg"],
-  writes: ["docs/guidance/receipts", ".forge/tmp/mwg"],
+  writes: ["docs/guidance/receipts", "docs/guidance/evidence", ".forge/tmp/mwg"],
   envInputs: [
     { name: "PATH", required: true },
     { name: "LANG", required: false },
@@ -79,13 +79,11 @@ export const command: CommandModule = {
        id must be evidenced in the retrieved content — a batch with a gated or
        missing guide is never recorded as full SUCCESS. */
     const gateLike = /origin[- ]trial|volatile|not enabled|requires.*(enable|opt)/i.test(spawned.stdout.slice(0, 1200)) || /origin[- ]trial|volatile/i.test(spawned.stderr.slice(0, 400));
-    /* OBS-A-11: strict guide-content contract. Real pin output carries per-guide
-       markers `--- Guide for <id> ---` followed by markdown sections — THAT
-       marker is the authoritative per-id evidence, never substring inclusion.
-       A mocked echo of the bare id produces no marker and cannot pass. */
-    const GUIDE_MARKER = (id: string): RegExp => new RegExp(`^--- Guide for ${id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} ---\s*$`, "m");
-    const guideShaped = guideContent !== null && guideContent.length >= 400 && /\n##? [A-Z]/.test(guideContent);
-    const missingIds = guideContent !== null && guideShaped ? ids.filter((id) => !GUIDE_MARKER(id).test(guideContent)) : ids;
+    /* OBS-A-11: strict guide-content contract — the extracted validator is
+       the single production implementation, directly tested (OBS-E-7). */
+    const validated = validateRetrieveOutput(guideContent, ids);
+    const guideShaped = validated.guideShaped;
+    const missingIds = validated.missingIds;
     const status = spawned.refused ? "POLICY_DENIED" : spawned.timedOut
       ? "TIMEOUT"
       : spawned.overlimit

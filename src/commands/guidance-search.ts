@@ -23,7 +23,7 @@ export const command: CommandModule = {
     scope: { kind: "string", required: false, description: "scopeRef the receipt answers for" },
   },
   reads: ["node_modules/modern-web-guidance", ".mwgrc"],
-  writes: ["docs/guidance/receipts", ".forge/tmp/mwg"],
+  writes: ["docs/guidance/receipts", "docs/guidance/evidence", ".forge/tmp/mwg"],
   envInputs: [
     { name: "PATH", required: true },
     { name: "LANG", required: false },
@@ -67,6 +67,15 @@ export const command: CommandModule = {
       }));
       return { status: "fail" as const, violations: [{ ruleId: "MWG-PROVIDER-01", message: resolution.error ?? "provider unresolvable", severity: "blocking" as const }] };
     }
+    /* OBS-D-6: episode binding captured before AND after — a concurrent
+       commit mid-operation straddles two episodes and cannot produce
+       SUCCESS evidence for either. */
+    let revisionBefore: string | null = null;
+    try {
+      revisionBefore = (await ctx.git.exec(["rev-parse", "HEAD"])).trim() || null;
+    } catch {
+      revisionBefore = null;
+    }
     const spawned = await spawnProvider(ctx, resolution.binPath, ["search", hygiene.query], MWG_POLICY.timeoutMs.search);
     const hits = spawned.overlimit ? null : parseSearchOutput(spawned.stdout);
     const status = spawned.refused ? "POLICY_DENIED" : spawned.timedOut ? "TIMEOUT" : spawned.overlimit ? "INVALID_OUTPUT" : hits === null ? "INVALID_OUTPUT" : hits.length === 0 ? "NO_MATCH" : "SUCCESS";
@@ -76,11 +85,17 @@ export const command: CommandModule = {
     } catch {
       revision = null;
     }
+    let episodeRaced = revisionBefore !== null && revision !== null && revision !== revisionBefore;
+    if (revisionBefore === null && revision !== null) episodeRaced = true;
+    if (episodeRaced && status === "SUCCESS") {
+      revision = null;
+    }
+    const finalStatus = episodeRaced && (status as string) === "SUCCESS" ? ("EXECUTION_ERROR" as const) : status;
     const receipt = buildReceipt({
       operation: "search",
       scopeRef,
       inputs: { query: hygiene.query },
-      status,
+      status: finalStatus,
       exitCode: spawned.exitCode,
       durationMs: spawned.durationMs,
       stdout: spawned.stdout,

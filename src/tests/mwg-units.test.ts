@@ -388,13 +388,20 @@ describe("historical receipt audit (OBS-D-5)", () => {
   });
 });
 
-describe("strict retrieve guide contract (OBS-A-11)", () => {
-  it("the pin marker format rejects bare-id echoes", () => {
-    /* The contract: real output carries --- Guide for <id> --- markers.
-       A bare echo of the id can never match the anchored marker. */
-    const marker = /^--- Guide for dialog ---\s*$/m;
-    expect(marker.test("dialog")).toBe(false);
-    expect(marker.test("--- Guide for dialog ---\n# Dialog\n## Overview")).toBe(true);
-    expect(marker.test("some error containing dialog")).toBe(false);
+describe("strict retrieve guide contract through the production validator (OBS-A-11/E-7)", () => {
+  it("bare-id echo, undersized, and malformed outputs can never be SUCCESS", async () => {
+    const { validateRetrieveOutput } = await import("../mwg/provider.ts");
+    expect(validateRetrieveOutput("dialog", ["dialog"]).guideShaped).toBe(false);
+    expect(validateRetrieveOutput("some error containing dialog and enough padding ".repeat(20), ["dialog"]).guideShaped).toBe(false);
+    expect(validateRetrieveOutput(null, ["dialog"]).guideShaped).toBe(false);
+  });
+  it("valid multi-guide output passes with correct per-id evidence", async () => {
+    const { validateRetrieveOutput } = await import("../mwg/provider.ts");
+    const valid = "--- Guide for dialog ---\n# Dialog\n## Overview\n" + "content ".repeat(60) + "\n--- Guide for popover ---\n# Popover\n## Details\n" + "more ".repeat(40);
+    const r = validateRetrieveOutput(valid, ["dialog", "popover"]);
+    expect(r.guideShaped).toBe(true);
+    expect(r.missingIds).toEqual([]);
+    const partial = validateRetrieveOutput(valid, ["dialog", "missingone"]);
+    expect(partial.missingIds).toEqual(["missingone"]);
   });
 });

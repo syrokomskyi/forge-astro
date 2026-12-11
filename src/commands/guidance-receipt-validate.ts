@@ -20,7 +20,7 @@ export const command: CommandModule = {
   flags: {
     scope: { kind: "string", required: false, description: "scopeRef to validate (default: workspace)" },
   },
-  reads: ["docs/guidance/receipts"],
+  reads: ["docs/guidance/receipts", "docs/guidance/evidence"],
   writes: [],
   async run(ctx: PluginContext, args: Record<string, unknown>) {
     const scopeRef = typeof args["scope"] === "string" && args["scope"].length > 0 ? args["scope"] : "workspace";

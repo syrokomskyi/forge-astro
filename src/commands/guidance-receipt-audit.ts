@@ -31,10 +31,19 @@ export const command: CommandModule = {
   writes: [],
   async run(ctx: PluginContext, _args: Record<string, unknown>) {
     let entries: string[] = [];
+    let listFailed = false;
     try {
       entries = await ctx.workspace.list(RECEIPT_DIR);
     } catch {
-      entries = [];
+      listFailed = true;
+    }
+    /* OBS-A-15: unreadable evidence store is never an empty success — the
+       audit cannot verify what it cannot enumerate. */
+    if (listFailed) {
+      return {
+        status: "fail" as const,
+        violations: [{ ruleId: "MWG-AUDIT-04", message: "receipt store unreadable — audit cannot verify history, failing closed", severity: "blocking" as const }],
+      };
     }
     const jsonEntries = entries.filter((e) => e.endsWith(".json"));
     const results: AuditEntry[] = [];
@@ -51,10 +60,17 @@ export const command: CommandModule = {
       }
       /* The commit that introduced this exact file path. */
       let introducing: string | null = null;
+      let gitFailed = false;
       try {
         introducing = (await ctx.git.exec(["log", "--diff-filter=A", "--format=%H", "-n", "1", "--", path])).trim() || null;
       } catch {
-        introducing = null;
+        gitFailed = true;
+      }
+      /* OBS-A-15: a failed git lookup is unverifiable history, never silently
+         "uncommitted" — fail closed with a named violation. */
+      if (gitFailed) {
+        violations.push({ ruleId: "MWG-AUDIT-02", message: `git history lookup failed for ${path} — historical evidence unverifiable`, severity: "blocking", file: path });
+        continue;
       }
       if (!introducing) {
         results.push({ path, introducingCommit: null, parentOfIntroducing: null, receiptRevision, consistent: true, note: "uncommitted or untracked — live-episode artifact, outside historical audit scope" });

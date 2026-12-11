@@ -26,12 +26,12 @@ const SEPARATOR_TOKEN = /(?:^|\s)\S*[\\/]\S*/;
 const URL_LIKE = /(?:https?:\/\/|www\.)/i;
 /* OBS-B-5: bare domains, email-shaped values, and any URI scheme are URL-like
    even without http(s) — none may reach provider argv. */
-/* Multi-label domains included: example.co.uk is as URL-shaped as example.com.
-   The TLD carries one-or-more additional labels before it. */
-const BARE_DOMAIN = /(?:^|\s)[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*\.(?:com|org|net|io|dev|app|ai|co|me|info|biz|edu|gov|xyz|site|tech|uk)(?:\/[^\s]*)?(?=\s|$)/i;
+/* Domain-shaped tokens are refused structurally, not by TLD allowlist: any
+   token with dot-separated alphanumeric labels ending in an alpha-only label
+   of 2+ chars is domain-shaped (example.com, example.co.uk, example.cloud,
+   whatever the next TLD is). Generic guidance phrases never need dots. */
+const BARE_DOMAIN = /(?:^|\s)[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*\.[a-z]{2,}(?:\/[^\s]*)?(?=\s|$)/i;
 const EMAIL_LIKE = /[^\s@]+@[^\s@]+\.[^\s@]+/;
-/* URI schemes with OR without // — javascript:alert is as scheme-shaped as
-   https://host; neither belongs in a guidance query. */
 const URI_SCHEME = /(?:^|\s)[a-z][a-z0-9+.-]{1,20}:[^\s]/i;
 
 /** Guidance queries are generic capability phrases (2–5 words recommended).
@@ -80,5 +80,8 @@ export function checkScopeRef(scopeRef: string): { ok: boolean; reason: string |
   if (normalized.split("/").includes("..")) return { ok: false, reason: "scope traversal refused" };
   if (/(?:^|\/)(?:\.env(?:\.|$)|secrets?(?:\/|\.|$))/i.test(normalized)) return { ok: false, reason: "secrets-shaped scope refused" };
   if (/[\x00-\x1f]/.test(scopeRef)) return { ok: false, reason: "control characters in scope refused" };
+  /* Credential-shaped values are never persisted — the receipt commits this
+     string verbatim into the repository. */
+  if (/(?:api[_-]?key|token|secret|password)\s*[:=]/i.test(scopeRef)) return { ok: false, reason: "credential-shaped scope refused" };
   return { ok: true, reason: null };
 }

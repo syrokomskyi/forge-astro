@@ -14,6 +14,7 @@ pattern, regular file, no symlink, size cap, full read + sha256.
 <CHANGE_SUMMARY><item>RFC-0059: initial.</item></CHANGE_SUMMARY>
 */
 import { createRequire } from "node:module";
+import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
 import { dirname, resolve as pathResolve } from "node:path";
 import type { PluginContext } from "@warpgogol/forge/sdk";
@@ -106,7 +107,10 @@ export const MWG_WORKSPACE_TMP = ".forge/tmp/mwg";
 
 /** Absolute path of the child wrapper shipped inside this plugin. */
 export function childWrapperPath(): string {
-  return new URL("./child-wrapper.js", import.meta.url).pathname;
+  /* fileURLToPath decodes percent-encoding — URL.pathname would pass an
+     encoded, nonexistent path to spawn on installations under spaced or
+     unicode paths (OBS-A-16). */
+  return fileURLToPath(new URL("./child-wrapper.js", import.meta.url));
 }
 
 export async function spawnProvider(
@@ -358,4 +362,19 @@ export function buildReceipt(input: ReceiptInput): MwgReceipt {
     errorCode: input.errorCode,
     ...(input.boundedSearchEvidence !== undefined ? { boundedSearchEvidence: input.boundedSearchEvidence } : {}),
   };
+}
+
+/** Strict retrieve-output validation (OBS-A-11/E-7) — extracted for direct
+   testing. Real pin output carries per-guide markers `--- Guide for <id> ---`
+   followed by markdown sections; the marker is the authoritative per-id
+   evidence. Returns the missing ids and shape verdict — never substring luck. */
+export function validateRetrieveOutput(content: string | null, ids: string[]): { guideShaped: boolean; missingIds: string[] } {
+  if (content === null) return { guideShaped: false, missingIds: [...ids] };
+  const guideShaped = content.length >= 400 && /\n##? [A-Z]/.test(content);
+  if (!guideShaped) return { guideShaped: false, missingIds: [...ids] };
+  const missing = ids.filter((id) => {
+    const marker = new RegExp(`^--- Guide for ${id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} ---\\s*$`, "m");
+    return !marker.test(content);
+  });
+  return { guideShaped: true, missingIds: missing };
 }

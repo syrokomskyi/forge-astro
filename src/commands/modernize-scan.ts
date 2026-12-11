@@ -25,7 +25,7 @@ export const command: CommandModule = {
   /* reads: the pinned provider package plus caller-supplied scan scope paths
      (dynamic, workspace-relative, enforced authored-source-only by classifyScope). */
   reads: ["node_modules/modern-web-guidance", ".mwgrc", "<workspace>/<scope-flag>"],
-  writes: ["docs/guidance/receipts", ".forge/tmp/mwg"],
+  writes: ["docs/guidance/receipts", "docs/guidance/evidence", ".forge/tmp/mwg"],
   envInputs: [
     { name: "PATH", required: true },
     { name: "LANG", required: false },
@@ -59,6 +59,15 @@ export const command: CommandModule = {
       return { status: "fail" as const, violations: [{ ruleId: "MWG-PROVIDER-01", message: resolution.error ?? "provider unresolvable", severity: "blocking" as const }] };
     }
     const scopeRef = decision.accepted.join(",");
+    /* OBS-D-6: episode binding captured before AND after — a concurrent
+       commit mid-operation straddles two episodes and cannot produce
+       SUCCESS evidence for either. */
+    let revisionBefore: string | null = null;
+    try {
+      revisionBefore = (await ctx.git.exec(["rev-parse", "HEAD"])).trim() || null;
+    } catch {
+      revisionBefore = null;
+    }
     const spawned = await spawnProvider(ctx, resolution.binPath, ["legacy-scan", ...expansion.files, "--json"], MWG_POLICY.timeoutMs["legacy-scan"]);
     const report = spawned.overlimit ? null : parseScanOutput(spawned.stdout);
     const status = spawned.refused ? "POLICY_DENIED" : spawned.timedOut ? "TIMEOUT" : spawned.overlimit ? "INVALID_OUTPUT" : report === null ? "INVALID_OUTPUT" : "SUCCESS";
@@ -71,12 +80,18 @@ export const command: CommandModule = {
       revision = "unknown";
     }
     const candidates = report ? normalizeCandidates(report.findings, revision) : [];
+    /* OBS-D-6: race assessment — the operation straddled a commit when HEAD
+       moved mid-scan; unverifiable before/after states are equally unusable
+       for episode binding. */
+    const episodeRaced = revisionBefore === null || revision === "unknown" || revision !== revisionBefore;
+    const receiptRevision = episodeRaced ? null : revision;
+    const finalStatus = episodeRaced && status === "SUCCESS" ? ("EXECUTION_ERROR" as const) : status;
     const receipt = buildReceipt({
       operation: "legacy-scan",
       scopeRef,
       inputs: { scope: [...decision.accepted].sort() },
       revision,
-      status,
+      status: finalStatus,
       exitCode: spawned.exitCode,
       durationMs: spawned.durationMs,
       stdout: spawned.stdout,
