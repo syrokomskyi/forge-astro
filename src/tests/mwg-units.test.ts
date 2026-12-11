@@ -764,6 +764,9 @@ describe("scope expansion (OBS-B-1)", () => {
 
 describe("historical receipt audit (OBS-D-5)", () => {
   it("consistent committed receipts pass; transplanted ones fail", async () => {
+    /* OBS-B-40 round-27: the audit must NEVER use the symlink-following
+       readFile for receipt contents — instrument it and assert zero calls. */
+    const readFileCalls: string[] = [];
     const audit = (await import("../commands/guidance-receipt-audit.ts")).default;
     const COMMIT = "a".repeat(40);
     const PARENT = "b".repeat(40);
@@ -776,7 +779,7 @@ describe("historical receipt audit (OBS-D-5)", () => {
     const harnessCtx = {
       workspace: {
         list: async () => ["good.json", "bad.json"],
-        readFile: async (p: string) => files[p] ?? "",
+        readFile: async (p: string) => { readFileCalls.push(p); return files[p] ?? ""; },
         readFileBytes: async (p: string) => new Uint8Array(Buffer.from(files[p] ?? "", "utf8")),
         readFileBytesNoFollow: async (p: string) => new Uint8Array(Buffer.from(files[p] ?? "", "utf8")),
         lstat: async (p: string) => {
@@ -818,6 +821,8 @@ describe("historical receipt audit (OBS-D-5)", () => {
     expect(res.status).toBe("fail");
     expect((res.violations ?? []).filter((v) => v.file?.includes("bad.json"))).toHaveLength(1);
     expect((res.violations ?? []).some((v) => v.file?.includes("good.json"))).toBe(false);
+    /* OBS-B-40 round-27: zero symlink-following reads of receipt contents. */
+    expect(readFileCalls).toEqual([]);
     const data = res.data as { audited: number };
     expect(data.audited).toBe(2);
   });
@@ -1321,6 +1326,38 @@ describe("round-16 regression: OBS-A-27 evidence re-digest verification", () => 
 });
 
 
+describe("round-27 regression: OBS-B-45 non-ENOENT ancestor failure", () => {
+  it("a non-ENOENT lstat failure on a store ancestor fails the audit BEFORE enumeration", async () => {
+    const audit = (await import("../commands/guidance-receipt-audit.ts")).default;
+    const listCalls: string[] = [];
+    const h = {
+      paths: { root: () => "/" },
+      workspace: {
+        list: async (dir: string) => { listCalls.push(dir); return ["x.json"]; },
+        readFile: async () => "{}",
+        readFileBytes: async () => new Uint8Array(Buffer.from("{}", "utf8")),
+        readFileBytesNoFollow: async () => new Uint8Array(Buffer.from("{}", "utf8")),
+        lstat: async (p: string) => {
+          if (p === "docs/guidance/receipts" || p === "docs/guidance" || p === "docs") {
+            const err = new Error("permission denied") as NodeJS.ErrnoException;
+            err.code = "EACCES";
+            throw err;
+          }
+          return { isSymbolicLink: false, isFile: false, isDirectory: true, size: 0, mtimeMs: 0 };
+        },
+        readlink: async () => { throw new Error("not a link"); },
+      },
+      git: { exec: async () => { throw new Error("no git needed — must fail earlier"); } },
+      env: { get: () => undefined },
+    };
+    const res = await audit.run(h as never, {});
+    expect(res.status).toBe("fail");
+    expect((res.violations ?? []).some((v) => v.ruleId === "MWG-AUDIT-04" && v.message.includes("unverifiable"))).toBe(true);
+    /* the core pin: enumeration must never happen when the store shape is unverifiable */
+    expect(listCalls).toEqual([]);
+  });
+});
+
 describe("round-18 regression: OBS-A-28 symlinked runtime asset binding", () => {
   it("symlinked asset entries are hashed by target — a retargeted link changes providerIntegrity", async () => {
     const { resolveProvider, bindProviderIntegrity } = await import("../mwg/provider.ts");
@@ -1531,10 +1568,11 @@ describe("round-20 regressions: honest gate reads and expansion classification",
     const files: Record<string, string> = {
       "docs/guidance/receipts/x.json": "{}",
     };
+    const listCalls: string[] = [];
     const h = {
       paths: { root: () => "/" },
       workspace: {
-        list: async (dir: string) => Object.keys(files).filter((f) => f.startsWith(dir + "/")).map((f) => f.slice(dir.length + 1)),
+        list: async (dir: string) => { listCalls.push(dir); return Object.keys(files).filter((f) => f.startsWith(dir + "/")).map((f) => f.slice(dir.length + 1)); },
         readFile: async (p: string) => files[p] ?? (() => { throw new Error("missing"); })(),
         readFileBytes: async (p: string) => {
           if (p in files) return new Uint8Array(Buffer.from(files[p]!, "utf8"));
@@ -1577,6 +1615,9 @@ describe("round-20 regressions: honest gate reads and expansion classification",
     const res = await validateScopeReceipts(h as never, "src");
     expect(res.status).toBe("fail");
     expect(res.violations.some((v) => v.message.includes("honesty") || v.ruleId === "MWG-GATE-01")).toBe(true);
+    /* OBS-B-46 round-27: enumeration must never happen when an ancestor is
+       symlinked — outside directory names must not even be LISTED. */
+    expect(listCalls).toEqual([]);
   });
 
   it("the gate fails closed when the host lacks readFileBytesNoFollow (OBS-B-31)", async () => {

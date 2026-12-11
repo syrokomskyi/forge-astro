@@ -26,6 +26,13 @@ export interface QueryHygieneResult {
    `label <long-token>`. Legitimate guidance queries ("how to rotate api keys")
    carry no long unbroken value token after the label and stay accepted. */
 const SECRET_LABEL_VALUE = /(?:api[\s_-]?key|secret(?:[\s_-]access[\s_-]?key)?|token|password)\s+[A-Za-z0-9+/_=-]{16,}/i;
+/* OBS-B-47 round-27: STRICT credential labels (secret/password/passwd/passphrase/
+   api-key) admit NO lowercase-language exemption — a 16+ lowercase run after one
+   of these labels is a credential value, not prose. Only the generic technical
+   word "token" keeps the OBS-B-39 exemption ("token interoperability patterns"
+   is legitimate language); nobody needs "secret <16+lowercase>" as a capability
+   phrase, and the cost of refusal is a reworded query. */
+const STRICT_SECRET_LABEL_VALUE = /(?:api[\s_-]?key|secret(?:[\s_-]access[\s_-]?key)?|password|passwd|passphrase)\s+[A-Za-z0-9+/_=-]{16,}/i;
 /* OBS-B-41: high-entropy tokens need no label — a 20+ char unbroken token
    mixing uppercase, lowercase, AND digits is credential-shaped by construction:
    natural language and ordinary technical terms never produce that class
@@ -96,6 +103,8 @@ export function checkQueryHygiene(raw: string): QueryHygieneResult {
   const labelValueMatch = query.match(SECRET_LABEL_VALUE);
   const labelValueToken = labelValueMatch ? (labelValueMatch[0].split(/\s+/).pop() ?? "") : "";
   const labelValueHit = labelValueMatch !== null && !/^[a-z]+$/.test(labelValueToken);
+  /* OBS-B-47: strict labels reject even pure-lowercase long values. */
+  const strictLabelHit = STRICT_SECRET_LABEL_VALUE.test(query);
   /* OBS-B-43: raw class-mixture alone false-positives on legitimate technical
      identifiers — WebAssemblyMemory64Spec, ContentSecurityPolicy2025 ARE
      upper+lower+digit 20+ runs, yet they are concatenated WORDS: camelCase
@@ -104,7 +113,7 @@ export function checkQueryHygiene(raw: string): QueryHygieneResult {
      entropy hit requires the class mixture AND no lowercase run of 3+. */
   const entropyMatch = query.match(HIGH_ENTROPY_TOKEN_CANDIDATE);
   const entropyHit = entropyMatch !== null && !/[a-z]{3,}/.test(entropyMatch[0]);
-  if (SECRET_SHAPED.test(query) || labelValueHit || entropyHit) return { ok: false, reason: "query carries secret-shaped content", query };
+  if (SECRET_SHAPED.test(query) || labelValueHit || strictLabelHit || entropyHit) return { ok: false, reason: "query carries secret-shaped content", query };
   if (PATH_LIKE.test(query) || SEPARATOR_TOKEN.test(query)) return { ok: false, reason: "query carries path-like content", query };
   if (URL_LIKE.test(query) || BARE_DOMAIN.test(query) || EMAIL_LIKE.test(query) || carriesRefusedUriScheme(query) || IPV4_LITERAL.test(query) || IPV6_LITERAL.test(query)) return { ok: false, reason: "query carries URL-like content", query };
   const words = query.split(" ").length;
@@ -152,6 +161,9 @@ export function checkScopeRef(scopeRef: string): { ok: boolean; reason: string |
      persisted — the receipt commits this string verbatim into the repository
      (OBS-B-8 round-6: reuse the query-hygiene classes wholesale). */
   if (/(?:api[_-]?key|token|secret|password)\s*[:=]/i.test(scopeRef)) return { ok: false, reason: "credential-shaped scope refused" };
+  /* OBS-B-47: strict-label long values are credential-shaped in scope refs too —
+     the receipt commits this string verbatim. */
+  if (STRICT_SECRET_LABEL_VALUE.test(scopeRef)) return { ok: false, reason: "credential-shaped scope refused" };
   if (SECRET_SHAPED.test(scopeRef)) return { ok: false, reason: "secret-shaped scope refused" };
   if (URL_LIKE.test(scopeRef) || BARE_DOMAIN.test(scopeRef) || EMAIL_LIKE.test(scopeRef) || carriesRefusedUriScheme(scopeRef)) return { ok: false, reason: "URL-shaped scope refused" };
   return { ok: true, reason: null };
