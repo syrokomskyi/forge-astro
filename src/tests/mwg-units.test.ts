@@ -1169,6 +1169,24 @@ describe("scan command coverage honesty (OBS-C-14) and bounded-enumeration enfor
     expect(JSON.stringify(res.violations ?? [])).toContain("excluded segment");
   });
 
+  it("seeds the self-ignoring forge-tmp/.gitignore shell during scan (OBS-X-3)", async () => {
+    const scan = (await import("../commands/modernize-scan.ts")).default;
+    /* OBS-X-3 round-2: the git-invisibility hygiene is behavior, not comment
+       — deleting the seeding block must turn this pin red. */
+    const seedContents = { "src/a.astro": "---\n---\n<html />" };
+    const seedTree = { src: "dir" as const, "src/a.astro": "file" as const };
+    const ctx = scanHarness(seedTree, seedContents, { withBounded: true });
+    (ctx.workspace as Record<string, unknown>)["rm"] = async () => {};
+    const res = await scan.run(ctx as never, { scope: "src" });
+    expect(res.status).toBe("pass");
+    expect(seedContents["forge-tmp/.gitignore"]).toBe("*\n");
+  });
+
+  it("declares forge-tmp in writes so the seeded shell is inside the honest contract (OBS-X-3)", async () => {
+    const scan = (await import("../commands/modernize-scan.ts")).default;
+    expect((scan as { writes?: string[] }).writes).toContain("forge-tmp");
+  });
+
   it("refuses forge-tmp descendants, casing, and Windows trailing-dot/space aliases (OBS-X-2)", async () => {
     const scan = (await import("../commands/modernize-scan.ts")).default;
     /* OBS-X-2 round-1: the security-relevant vectors are descendants,

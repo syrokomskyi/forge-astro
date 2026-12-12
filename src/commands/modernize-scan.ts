@@ -30,7 +30,7 @@ export const command: CommandModule = {
      enforcement happens at runtime through classifyScope/expansion, which
      never let the provider see anything but validated authored-source files. */
   reads: ["node_modules/modern-web-guidance/**", "node_modules/.pnpm/**", ".mwgrc", "**/*"],
-  writes: ["docs/guidance/receipts", "docs/guidance/evidence", ".forge/tmp/mwg", "forge-tmp/mwg"],
+  writes: ["docs/guidance/receipts", "docs/guidance/evidence", ".forge/tmp/mwg", "forge-tmp"],
   /* OBS-C-23 final-round-4: writing commands must declare mutation so the
      CLI bridge carries it into generated agent tools (destructiveHint). */
   mutatesState: true,
