@@ -219,10 +219,31 @@ export const command: CommandModule = {
           if (st.isSymbolicLink || !st.isDirectory) return;
         }
         if (typeof ctx.workspace.rm === "function") await ctx.workspace.rm(STAGE_DIR, { recursive: true });
+        /* OBS-X-1 round-1 review note: empty scan-stage/mwg parent shells
+           are ACCEPTED cosmetic residue — the port exposes no rmdir primitive
+           (fs.rm non-recursive refuses even empty directories), and recursive
+           removal of parents could delete a concurrent scan's live staging.
+           The shells are git-invisible through the self-ignoring .gitignore
+           and formatter-invisible through the host prettierignore fixed
+           entry, so the residue is filesystem-only and documented. A future
+           rmdir port primitive can revisit exact pruning deliberately. */
       } catch {
         /* absent chain or port refusal — nothing safe to remove */
       }
     };
+    /* OBS-X-1 remediation round-1: seed forge-tmp/.gitignore with `*` once per
+       scan so the tree is git-invisible in every consumer without mutating
+       consumer-authored ignore files. gitignore wildcards match dotfiles too,
+       so the shell hides even itself; crash residue never noise-pollutes git
+       status. Non-fatal by design — hygiene must never decide the scan. */
+    try {
+      const giChainClean = await stageChainStillClean();
+      if (giChainClean && typeof ctx.workspace.writeFileBytesExclusive === "function") {
+        await ctx.workspace.writeFileBytesExclusive("forge-tmp/.gitignore", new TextEncoder().encode("*\n"));
+      }
+    } catch {
+      /* already seeded by an earlier scan or unwritable — either is fine */
+    }
     let spawned: Awaited<ReturnType<typeof spawnProvider>> | null = null;
     let revisionBefore: string | null = null;
     try {

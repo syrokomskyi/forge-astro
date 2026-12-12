@@ -1169,6 +1169,28 @@ describe("scan command coverage honesty (OBS-C-14) and bounded-enumeration enfor
     expect(JSON.stringify(res.violations ?? [])).toContain("excluded segment");
   });
 
+  it("refuses forge-tmp descendants, casing, and Windows trailing-dot/space aliases (OBS-X-2)", async () => {
+    const scan = (await import("../commands/modernize-scan.ts")).default;
+    /* OBS-X-2 round-1: the security-relevant vectors are descendants,
+       case-insensitive filesystem aliases, and Windows-canonical trailing
+       dot/space aliases — the shared canonicalizer handles them exactly as
+       for node_modules/.forge (OBS-B-20/OBS-B-22), and this pin locks that
+       in for the reserved staging tree specifically. */
+    for (const scope of [
+      "forge-tmp/mwg/scan-stage",
+      "forge-tmp/mwg/scan-stage/whatever/0.astro",
+      "FORGE-TMP",
+      "Forge-Tmp/mwg",
+      "forge-tmp.",
+      "forge-tmp ",
+      "forge-tmp./mwg",
+    ]) {
+      const res = await scan.run(scanHarness(tree, contents, { withBounded: true }) as never, { scope });
+      expect(res.status, `scope ${JSON.stringify(scope)} must be refused`).toBe("fail");
+      expect(JSON.stringify(res.violations ?? [])).toContain("excluded segment");
+    }
+  });
+
   it("fails closed with MWG-SCOPE-06 when the host lacks readdirBounded (OBS-H-2 round-11)", async () => {
     const scan = (await import("../commands/modernize-scan.ts")).default;
     const ctx = scanHarness(tree, contents, { withBounded: false });
