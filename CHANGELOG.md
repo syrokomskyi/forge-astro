@@ -4,6 +4,34 @@ All notable changes to `@warpgogol/forge-astro` are documented here.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.0] — 2026-12-13
+
+### Added
+
+- Modern Web Guidance integration (RFC-0059): the exact-pinned `modern-web-guidance` 1.0.4 provider — the Chrome team's offline-capable catalog of modern web platform guides plus its deterministic `legacy-scan` analyzer — is invoked through the SDK process port with argv never shell-interpolated, telemetry disabled and strictly parsed output, and logical receipts carrying digests are persisted immutably. New commands: `astro.guidance.search`, `astro.guidance.retrieve`, `astro.guidance.receipt.validate`, `astro.guidance.receipt.audit` and `astro.modernize.scan`. New skill `astro-web-guidance` with the receipt-contract knowledge file, plus the frozen benchmark protocol `benchmarks/guidance-protocol.v1.yaml`. The echo-only lint and test placeholders are replaced by real eslint and vitest suites, including offline integration tests against the real pin.
+- Stable-key scan contract (`src/contracts/scan-stable-key.ts`): scan finding identity is a stable original-path key, consumable as a proof oracle for targeted RFC work verification — the same scan output a consumer sees, executable inside a materialized candidate tree.
+
+### Changed
+
+- Episode downgrade now flows through structured error codes and result status rather than message text.
+- Scan staging relocated from hidden directories to the non-hidden `forge-tmp` tree; the scan seeds the self-ignoring shell, declares `forge-tmp` in its writes contract, and all three hygiene behaviors are pinned by tests.
+- The README now documents the guidance workflow surface; a private-program reference that violated the public/private boundary in the published package was removed.
+- The host version contract is explicit: `forgeRange >=11.3.0`, with coupled SDK and plugin release sequencing deliberate.
+
+### Fixed
+
+- Host-independent child-environment isolation: the provider child is spawned through a wrapper that scrubs the inherited environment to a PATH/locale/tmp allowlist plus `DISABLE_TELEMETRY=1` and confines TMPDIR before the provider binary loads. Privacy no longer depends on the host implementing the new spawn-env contract — on older hosts the confinement failed closed and retrieve was unusable.
+- Retrieve SUCCESS determination no longer uses substring error heuristics, and error-worded valid guide output is handled correctly.
+- The astro contract test consumes the forge public surface rather than internal paths.
+
+### Security
+
+- Remediation of more than thirty independent-review rounds on the guidance surface before these commands reach first publication: credential-shape detection in windowed, quoted and multiword-separated forms with strict-label rejection and entropy precision; `.env` descendant paths refused coherently across the scan and privacy surfaces; query and scope privacy depth with scope-descent confinement; platform-honest ancestor containment with exclusive writes and honest gate reads; pre-open FIFO refusal and executable-file requirements; full-package integrity with exact coverage reconciliation and strict semver pins; audit reads confined to a single honest pass with fail-closed store validation; non-empty id and guideId enforcement in strict parsers; stable original-path candidate keys and non-empty rule ids on findings.
+
+### Scope
+
+- Delivered behavior as verified offline against the exact pin in the authoring workspace and in a clean consumer. Not claimed: operation on host versions below the declared range (refused by contract rather than supported), executed benchmark results (the protocol is frozen, not yet scored), and completeness of the hardening against future finding classes.
+
 ## [1.2.5] — 2026-12-11
 
 ### Changed
