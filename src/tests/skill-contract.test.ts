@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { skillFrontmatterSchema } from "../../../forge/src/skill-schema.ts";
+import { skillFrontmatterSchema } from "@warpgogol/forge";
 
 /* OBS-C-18: the plugin-shipped skill must validate through the applicable
    Forge skill validator surface — the canonical frontmatter schema plus the
