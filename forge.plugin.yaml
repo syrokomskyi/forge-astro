@@ -25,6 +25,8 @@ capabilities:
   envKeys: [PATH, LANG, LC_ALL, LC_CTYPE]
 registers:
   profiles: profiles/
+  contractNodes:
+    - dist/contracts/scan-stable-key.js
   commands:
     - dist/commands/config-validate.js
     - dist/commands/content-collections-validate.js
