@@ -26,7 +26,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Security
 
-- Remediation of more than thirty independent-review rounds on the guidance surface before these commands reach first publication: credential-shape detection in windowed, quoted and multiword-separated forms with strict-label rejection and entropy precision; `.env` descendant paths refused coherently across the scan and privacy surfaces; query and scope privacy depth with scope-descent confinement; platform-honest ancestor containment with exclusive writes and honest gate reads; pre-open FIFO refusal and executable-file requirements; full-package integrity with exact coverage reconciliation and strict semver pins; audit reads confined to a single honest pass with fail-closed store validation; non-empty id and guideId enforcement in strict parsers; stable original-path candidate keys and non-empty rule ids on findings.
+- Remediation of more than thirty review rounds on the guidance surface before these commands reach first publication: credential-shape detection in windowed, quoted and multiword-separated forms with strict-label rejection and entropy precision; `.env` descendant paths refused coherently across the scan and privacy surfaces; query and scope privacy depth with scope-descent confinement; platform-honest ancestor containment with exclusive writes and honest gate reads; pre-open FIFO refusal and executable-file requirements; full-package integrity with exact coverage reconciliation and strict semver pins; audit reads confined to a single honest pass with fail-closed store validation; non-empty id and guideId enforcement in strict parsers; stable original-path candidate keys and non-empty rule ids on findings.
 
 ### Scope
 
