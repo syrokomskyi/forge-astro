@@ -26,6 +26,15 @@ export const command: CommandModule = {
   id: "astro.config.validate",
   scope: "workspace",
   description: "ASTRO-001: astro.config exists with honest wiring",
+  reads: ["**/*"],
+  writes: [],
+  mutatesState: false,
+  coverage: "ci",
+  topology: {
+    controlPlane: "require-product",
+    productTargeting: "context",
+    reason: "Read-only product validation evidence; the business-root runtime re-enters the target product rather than running it as root authority.",
+  },
   async run(ctx) {
     const violations: Array<{ ruleId: string; message: string; severity: "blocking" | "advisory"; file?: string }> = [];
     const configPath = await findAstroConfig(ctx);
