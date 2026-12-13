@@ -213,7 +213,11 @@ describe("packed artifact executes in a clean consumer install", () => {
     expect((stale.violations ?? []).map((v: { ruleId: string }) => v.ruleId)).toEqual(["MWG-GATE-05"]);
   }, 300000);
 
-  it("plugin activates through the REAL forge host loader and the host-driven lifecycle passes (OBS-E-13)", async () => {
+  /* OBS-E-13 certifies the plugin against the in-flight forge core built from the
+     monorepo sibling checkout — packages/forge does not exist in the standalone
+     extracted artifact, so the certification is monorepo-only by design and skips
+     in the mirror rather than failing its CI. */
+  it.skipIf(!existsSync(join(__dirname, "..", "..", "..", "forge", "package.json")))("plugin activates through the REAL forge host loader and the host-driven lifecycle passes (OBS-E-13)", async () => {
     const consumer = installConsumer();
     expect(consumer, "consumer install failed").not.toBeNull();
     if (!consumer) return;
