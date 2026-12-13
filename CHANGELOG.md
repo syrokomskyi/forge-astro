@@ -4,6 +4,12 @@ All notable changes to `@warpgogol/forge-astro` are documented here.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.1] — 2026-12-13
+
+### Fixed
+
+- Two monorepo-layout certification tests now skip explicitly in the standalone extracted artifact instead of failing the mirror CI: the OBS-E-13 host-lifecycle test requires the in-flight forge core sibling checkout (`packages/forge`), and the stable-key oracle staging test resolves the candidate scan module through the monorepo development layout — both certifications are meaningful only where forge-astro is developed. Pre-tag extraction verification runs install/build but neither lint nor the test suite, so the mismatch reached the public mirror of 1.3.0, where the mirror CI test gate correctly failed closed and skipped the npm publish — 1.3.0 never reached npm and this patch is the first published 1.3.x. Monorepo verification is unchanged: both tests run fully and green there.
+
 ## [1.3.0] — 2026-12-13
 
 ### Added
