@@ -26,6 +26,7 @@ export const command: CommandModule = {
   id: "astro.guidance.receipt.audit",
   scope: "workspace",
   description: "Verify committed guidance receipts against their introducing commit's parent (historical invariant)",
+  topology: { controlPlane: "require-product", productTargeting: "context", reason: "product-shaped Astro/MWG command: pass --product <id> at the business control plane" },
   flags: {},
   reads: ["docs/guidance/receipts"],
   writes: [],

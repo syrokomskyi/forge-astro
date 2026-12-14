@@ -96,13 +96,31 @@ const PIN_EXECUTABLES = ["modern-web.mjs", "search.mjs", "legacy-scan.mjs"];
    swapping any executable byte invalidates every receipt at the gate. */
 export async function bindProviderIntegrity(ctx: PluginContext, resolution: ProviderResolution): Promise<boolean> {
   if (!resolution.ok || !resolution.binPath || !resolution.pkgDigest) return false;
-  let root = pathResolve(ctx.paths.root()).replace(/\\/g, "/");
-  if (root.length > 1) root = root.replace(/\/+$/, "");
+  const normalizeRoot = (value: string): string => {
+    let root = pathResolve(value).replace(/\\/g, "/");
+    if (root.length > 1) root = root.replace(/\/+$/, "");
+    return root;
+  };
   const binAbs = resolution.binPath.replace(/\\/g, "/");
-  const prefix = root === "/" ? "/" : root + "/";
-  if (!(binAbs === root || binAbs.startsWith(prefix))) return false;
-  const binRel = binAbs === root ? "" : binAbs.slice(prefix.length);
+  const spaces: Array<{ root: string; io: PluginContext["workspace"] }> = [
+    { root: normalizeRoot(ctx.paths.root()), io: ctx.workspace },
+  ];
+  /* Managed-product topology: receipts stay in the product workspace while
+     exact-pinned provider bytes live in the authority root's runtime closure.
+     Follow that closure only through its read-only SDK port — never raw fs. */
+  const closureRoot = typeof ctx.paths.runtimeClosureRoot === "function" ? normalizeRoot(ctx.paths.runtimeClosureRoot()) : null;
+  if (closureRoot !== null && closureRoot !== spaces[0]!.root && ctx.runtimeClosure) {
+    spaces.push({ root: closureRoot, io: ctx.runtimeClosure });
+  }
+  const space = spaces.find((candidate) => {
+    const prefix = candidate.root === "/" ? "/" : candidate.root + "/";
+    return binAbs === candidate.root || binAbs.startsWith(prefix);
+  });
+  if (!space) return false;
+  const prefix = space.root === "/" ? "/" : space.root + "/";
+  const binRel = binAbs === space.root ? "" : binAbs.slice(prefix.length);
   const binDir = binRel.split("/").slice(0, -1).join("/");
+  const io = space.io;
   const executables: Record<string, string> = {};
   for (const exe of PIN_EXECUTABLES) {
     const rel = `${binDir}/${exe}`;
@@ -112,7 +130,7 @@ export async function bindProviderIntegrity(ctx: PluginContext, resolution: Prov
        real install), so any symlinked executable is not the pin — refuse
        fail-closed rather than resolve-and-hope. */
     try {
-      const st = await ctx.workspace.lstat(rel);
+      const st = await io.lstat(rel);
       /* OBS-B-64 round-13: require a regular file, not merely non-symlink —
          a FIFO named like the executable would hang the byte read in open. */
       if (st.isSymbolicLink) return false;
@@ -125,7 +143,7 @@ export async function bindProviderIntegrity(ctx: PluginContext, resolution: Prov
        must bind what the loader actually executes. */
     let bytes: Uint8Array;
     try {
-      bytes = await ctx.workspace.readFileBytes(rel);
+      bytes = await io.readFileBytes(rel);
     } catch {
       return false;
     }
@@ -156,13 +174,13 @@ export async function bindProviderIntegrity(ctx: PluginContext, resolution: Prov
        materializes an oversized listing before the entry cap can refuse,
        exhausting memory first. Hosts without the bounded primitive cannot
        enumerate honestly and the binding fails closed; truncation likewise. */
-    if (typeof ctx.workspace.readdirBounded !== "function") {
+    if (typeof io.readdirBounded !== "function") {
       enumFailed = true;
       return;
     }
     let listing: { name: string; isFile: boolean; isDirectory: boolean }[];
     try {
-      const boundedResult = await ctx.workspace.readdirBounded(dir, MAX_ENTRIES);
+      const boundedResult = await io.readdirBounded(dir, MAX_ENTRIES);
       if (boundedResult.truncated) {
         enumFailed = true;
         return;
@@ -185,14 +203,14 @@ export async function bindProviderIntegrity(ctx: PluginContext, resolution: Prov
          through it, so no pin content is silently skipped from the binding. */
       let st: { isSymbolicLink: boolean; isFile: boolean; isDirectory: boolean };
       try {
-        st = await ctx.workspace.lstat(rel);
+        st = await io.lstat(rel);
       } catch {
         enumFailed = true;
         return;
       }
       if (st.isSymbolicLink) {
         try {
-          const target = await ctx.workspace.readlink(rel);
+          const target = await io.readlink(rel);
           assetEntries[rel] = sha256hex("symlink\0" + target);
         } catch {
           enumFailed = true;
@@ -211,7 +229,7 @@ export async function bindProviderIntegrity(ctx: PluginContext, resolution: Prov
       }
       if (st.isFile) {
         try {
-          assetEntries[rel] = sha256hex(await ctx.workspace.readFileBytes(rel));
+          assetEntries[rel] = sha256hex(await io.readFileBytes(rel));
         } catch {
           enumFailed = true;
           return;

@@ -18,6 +18,7 @@ export const command: CommandModule = {
   id: "astro.guidance.receipt.validate",
   scope: "workspace",
   description: "MWG receipt gate: scope must carry a passing guidance receipt",
+  topology: { controlPlane: "require-product", productTargeting: "context", reason: "product-shaped Astro/MWG command: pass --product <id> at the business control plane" },
   flags: {
     scope: { kind: "string", required: false, description: "scopeRef to validate (default: workspace)" },
   },

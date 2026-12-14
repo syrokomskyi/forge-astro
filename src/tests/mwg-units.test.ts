@@ -1782,7 +1782,9 @@ describe("round-18 regression: OBS-A-28 symlinked runtime asset binding", () => 
           }
           const { lstatSync } = await import("node:fs");
           const st = lstatSync("/" + p);
-          return { isSymbolicLink: st.isSymbolicLink(), isFile: st.isFile(), isDirectory: st.isDirectory(), size: st.size, mtimeMs: st.mtimeMs };
+          return {
+          isSymbolicLink: st.isSymbolicLink(), isFile: st.isFile(), isDirectory: st.isDirectory(), size: st.size, mtimeMs: st.mtimeMs,
+        };
         },
         readlink: async (p: string) => {
           if (p.endsWith("planted-link")) return linkTarget!;
@@ -2067,4 +2069,78 @@ describe("round-13/14 regression pins (OBS-A-63, OBS-C-65)", () => {
   });
 
 
+});
+
+describe("managed-product runtime closure binding", () => {
+  it("binds provider bytes through runtimeClosure when they are outside the product workspace", async () => {
+    const { resolveProvider, bindProviderIntegrity } = await import("../mwg/provider.ts");
+    const workspaceRoot = "/managed-product";
+    /* In this authoring checkout the real pin resolves below the monorepo
+       node_modules closure. The harness deliberately makes the product port
+       unusable: success can only come through the runtime-closure port. */
+    const closureRoot = "/";
+    const scopedRealPort = {
+      lstat: async (p: string) => {
+        const { lstatSync } = await import("node:fs");
+        const st = lstatSync(p.startsWith("/") ? p : "/" + p);
+        return {
+          isSymbolicLink: st.isSymbolicLink(), isFile: st.isFile(), isDirectory: st.isDirectory(), size: st.size, mtimeMs: st.mtimeMs,
+        };
+      },
+      readFileBytes: async (p: string) => {
+        const { readFileSync } = await import("node:fs");
+        return new Uint8Array(readFileSync(p.startsWith("/") ? p : "/" + p));
+      },
+      readdirBounded: async (dir: string, maxEntries: number) => {
+        const { readdirSync } = await import("node:fs");
+        const entries = readdirSync(dir.startsWith("/") ? dir : "/" + dir, { withFileTypes: true })
+          .slice(0, maxEntries)
+          .map((d) => ({ name: d.name, isFile: d.isFile(), isDirectory: d.isDirectory() }));
+        return { entries, truncated: entries.length >= maxEntries };
+      },
+      readlink: async (p: string) => {
+        const { readlinkSync } = await import("node:fs");
+        return readlinkSync(p.startsWith("/") ? p : "/" + p, "utf8") as string;
+      },
+    };
+    const deniedWorkspace = new Proxy({}, {
+      get: () => async () => { throw new Error("product workspace must not serve provider bytes"); },
+    });
+    const ctx = {
+      paths: { root: () => workspaceRoot, runtimeClosureRoot: () => closureRoot },
+      workspace: deniedWorkspace,
+      runtimeClosure: scopedRealPort,
+    };
+    const resolution = resolveProvider();
+    expect(resolution.ok, resolution.error ?? undefined).toBe(true);
+    expect(await bindProviderIntegrity(ctx as never, resolution)).toBe(true);
+    expect(resolution.integrityBound).toBe(true);
+    expect(resolution.integrity).toMatch(/^[0-9a-f]{64}$/);
+  });
+});
+
+describe("business control-plane topology metadata", () => {
+  it("every product-shaped MWG command declares context re-entry", async () => {
+    const modules = await Promise.all([
+      import("../commands/guidance-search.ts"),
+      import("../commands/guidance-retrieve.ts"),
+      import("../commands/guidance-receipt-validate.ts"),
+      import("../commands/guidance-receipt-audit.ts"),
+      import("../commands/modernize-scan.ts"),
+    ]);
+    const ids = modules.map((m) => m.command.id).sort();
+    expect(ids).toEqual([
+      "astro.guidance.receipt.audit",
+      "astro.guidance.receipt.validate",
+      "astro.guidance.retrieve",
+      "astro.guidance.search",
+      "astro.modernize.scan",
+    ]);
+    for (const m of modules) {
+      expect(m.command.topology).toMatchObject({
+        controlPlane: "require-product",
+        productTargeting: "context",
+      });
+    }
+  });
 });

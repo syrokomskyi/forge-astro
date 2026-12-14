@@ -14,6 +14,9 @@ pinnedProviders:
 capabilities:
   # Receipts are committed evidence records at docs/guidance/receipts/ (RFC-0059).
   filesystem: readwrite
+  # Managed products execute this plugin from the business authority closure;
+  # read-only runtimeClosure access lets MWG bind exact provider bytes there.
+  runtimeClosure: read
   # The pinned MWG provider bin runs through process.execPath argv — never a
   # shell; offline by construction (C01).
   processSpawn:

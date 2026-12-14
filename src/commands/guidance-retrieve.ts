@@ -19,6 +19,7 @@ export const command: CommandModule = {
   id: "astro.guidance.retrieve",
   scope: "workspace",
   description: "Retrieve pinned Modern Web Guidance guides offline; persist a logical receipt",
+  topology: { controlPlane: "require-product", productTargeting: "context", reason: "product-shaped Astro/MWG command: pass --product <id> at the business control plane" },
   flags: {
     ids: { kind: "string", required: true, description: "comma-separated guide ids from a prior search receipt" },
     scope: { kind: "string", required: false, description: "scopeRef the receipt answers for" },
