@@ -1,0 +1,2 @@
+minimumReleaseAgeExclude:
+  - '@warpgogol/forge@11.5.0'
