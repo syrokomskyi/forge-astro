@@ -228,13 +228,11 @@ describe("packed artifact executes in a clean consumer install", () => {
     writeFileSync(join(consumer, "forge.yaml"), 'schema: forge:workspace/v1\nplugins:\n  - "@warpgogol/forge-astro"\n');
     execFileSync("git", ["add", "-A"], { cwd: consumer, timeout: 30000 });
     execFileSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "seed"], { cwd: consumer, timeout: 30000 });
-    /* The plugin honestly requires forge >=11.3.0 (lstat/env/readdirBounded
-       SDK surface introduced in this very release train), while the in-flight
-       branch still carries the pre-release 11.2.1 stamp — release commits bump
-       versions at cut time, never in feature branches. The certification host
-       is therefore a version-stamped COPY of the integrated dist: real loader,
-       real SDK ports, real manifest grants — only the release-train version
-       stamp is applied early, exactly what the cut will produce. The copy
+    /* The plugin honestly requires forge >=11.5.0: the read-only
+       runtimeClosure SDK port is part of the managed-product execution
+       contract. The certification host is a version-stamped COPY of the
+       integrated dist: real loader, real SDK ports, real manifest grants —
+       only the release-train version stamp is applied explicitly. The copy
        lives inside the monorepo node_modules scratch space so upward module
        resolution finds the CLI's real dependencies. */
     /* OBS-E-19 final-round: the scratch path is unique per run — the fixed
@@ -252,6 +250,7 @@ describe("packed artifact executes in a clean consumer install", () => {
     execFileSync("pnpm", ["run", "build"], { cwd: forgePkgDir, timeout: 240000, stdio: "pipe" });
     const stampedCtx = readFileSync(join(forgePkgDir, "dist", "src", "sdk", "context.js"), "utf8");
     expect(stampedCtx.includes("readdirBounded"), "freshly built forge core dist lacks readdirBounded — certification would not exercise the reviewed SDK").toBe(true);
+    expect(stampedCtx.includes("runtimeClosure"), "freshly built forge core dist lacks runtimeClosure — certification would not exercise the reviewed managed-product SDK").toBe(true);
     /* The forge package reads runtime resources (skills, scaffold templates)
        relative to its package root — the stamped host copies every top-level
        entry except node_modules (symlinked — upward resolution must find the
@@ -263,11 +262,13 @@ describe("packed artifact executes in a clean consumer install", () => {
     }
     symlinkSync(join(forgePkgDir, "node_modules"), join(hostScratch, "node_modules"));
     const pkgJson = JSON.parse(readFileSync(join(forgePkgDir, "package.json"), "utf8")) as Record<string, unknown>;
-    pkgJson["version"] = "11.3.0";
+    pkgJson["version"] = "11.5.0";
     writeFileSync(join(hostScratch, "package.json"), JSON.stringify(pkgJson, null, 2));
     const forgeCli = join(hostScratch, "dist", "bin", "cli.js");
     expect(existsSync(forgeCli), "integrated forge CLI not built").toBe(true);
-    expect(readFileSync(join(hostScratch, "dist", "src", "sdk", "context.js"), "utf8").includes("readdirBounded"), "stamped host copy lacks the current SDK implementation").toBe(true);
+    const stampedHostCtx = readFileSync(join(hostScratch, "dist", "src", "sdk", "context.js"), "utf8");
+    expect(stampedHostCtx.includes("readdirBounded"), "stamped host copy lacks the current SDK implementation").toBe(true);
+    expect(stampedHostCtx.includes("runtimeClosure"), "stamped host copy lacks the managed-product runtimeClosure implementation").toBe(true);
     const runForge = (args: string[]): { stdout: string; exitCode: number } => {
       try {
         const stdout = execFileSync(process.execPath, [forgeCli, ...args], { cwd: consumer, encoding: "utf8", timeout: 120000 });

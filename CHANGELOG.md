@@ -4,6 +4,16 @@ All notable changes to `@warpgogol/forge-astro` are documented here.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.4.0] — 2026-12-14
+
+### Changed
+
+- The host floor is now `@warpgogol/forge` `>=11.5.0` in both the npm peer range and `forgeRange`: managed-product guidance execution depends on the host's read-only `runtimeClosure` SDK capability introduced in 11.5.0. Older hosts fail closed by contract rather than appearing compatible.
+
+### Fixed
+
+- Modern Web Guidance now runs in centrally managed products: the plugin declares `runtimeClosure: read`, evidence-binds the exact pinned `modern-web-guidance` bytes through the trusted authority runtime closure when they are outside the product workspace, and declares the product/context command topology required for central invocation. Workspace-local provider resolution remains unchanged.
+
 ## [1.3.1] — 2026-12-13
 
 ### Fixed

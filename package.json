@@ -40,7 +40,7 @@
     "access": "public"
   },
   "peerDependencies": {
-    "@warpgogol/forge": ">=11.3.0"
+    "@warpgogol/forge": ">=11.5.0"
   },
   "dependencies": {
     "modern-web-guidance": "1.0.4"
